@@ -1,0 +1,1246 @@
+<title>Cottage Woodside Sync Engine</title>
+<meta name="description" content="Phase 1 architecture and feasibility analysis for a room-level iCal calendar sync engine linking Airbnb and Booking.com.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+
+<style>
+  /* ---------- tokens : light is the bare :root ---------- */
+  :root {
+    --snow:      #f3f6f6;
+    --paper:     #ffffff;
+    --paper-2:   #fafcfb;
+    --ink:       #16211e;
+    --ink-2:     #556660;
+    --line:      #dbe3e0;
+    --line-2:    #e9efed;
+
+    --pine:      #1f5d4c;
+    --pine-br:   #2f8368;
+
+    --ok:        #2e7d5b;
+    --warn:      #a9761a;
+    --crit:      #b03a32;
+
+    --airbnb:    #d0685f;
+    --booking:   #3c5a99;
+    --manual:    #6a7b74;
+
+    --shadow:    0 1px 2px rgba(20,40,34,.06), 0 8px 24px -12px rgba(20,40,34,.14);
+
+    --measure: 68ch;
+    --wide: 1120px;
+
+    --f-display: "Bricolage Grotesque", "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
+    --f-body: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --f-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --snow:    #0e1513;
+      --paper:   #151d1a;
+      --paper-2: #182220;
+      --ink:     #e6ece9;
+      --ink-2:   #93a49d;
+      --line:    #26312d;
+      --line-2:  #202b28;
+
+      --pine:    #52a98c;
+      --pine-br: #6cc2a4;
+
+      --ok:      #55a37d;
+      --warn:    #cf9e4c;
+      --crit:    #d9756b;
+
+      --airbnb:  #de877e;
+      --booking: #7f99d6;
+      --manual:  #8a9a93;
+
+      --shadow:  0 1px 2px rgba(0,0,0,.3), 0 10px 30px -14px rgba(0,0,0,.5);
+    }
+  }
+  :root[data-theme="dark"] {
+    --snow:    #0e1513;
+    --paper:   #151d1a;
+    --paper-2: #182220;
+    --ink:     #e6ece9;
+    --ink-2:   #93a49d;
+    --line:    #26312d;
+    --line-2:  #202b28;
+    --pine:    #52a98c;
+    --pine-br: #6cc2a4;
+    --ok:      #55a37d;
+    --warn:    #cf9e4c;
+    --crit:    #d9756b;
+    --airbnb:  #de877e;
+    --booking: #7f99d6;
+    --manual:  #8a9a93;
+    --shadow:  0 1px 2px rgba(0,0,0,.3), 0 10px 30px -14px rgba(0,0,0,.5);
+  }
+
+  /* ---------- base ---------- */
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--snow);
+    color: var(--ink);
+    font-family: var(--f-body);
+    font-size: 1rem;
+    line-height: 1.65;
+    font-feature-settings: "kern";
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--f-display);
+    font-weight: 700;
+    line-height: 1.12;
+    text-wrap: balance;
+    margin: 0;
+  }
+  p { margin: 0; }
+  a { color: var(--pine); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  a:hover { color: var(--pine-br); }
+  strong { font-weight: 600; }
+  code, kbd, samp {
+    font-family: var(--f-mono);
+    font-size: .86em;
+    background: var(--line-2);
+    padding: .12em .38em;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+  }
+  ::selection { background: color-mix(in srgb, var(--pine) 24%, transparent); }
+  :focus-visible { outline: 2px solid var(--pine-br); outline-offset: 2px; border-radius: 3px; }
+
+  /* ---------- top bar ---------- */
+  .bar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 1rem;
+    padding: .7rem clamp(1rem, 4vw, 2.5rem);
+    background: color-mix(in srgb, var(--snow) 86%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+  }
+  .mark { display: flex; align-items: center; gap: .6rem; min-width: 0; }
+  .mark svg { flex: none; color: var(--pine); }
+  .mark b {
+    font-family: var(--f-display); font-weight: 700; font-size: .98rem;
+    letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bar-right { display: flex; align-items: center; gap: .6rem; flex: none; }
+  .tag {
+    font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--pine);
+    background: color-mix(in srgb, var(--pine) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--pine) 30%, transparent);
+    padding: .28rem .55rem; border-radius: 999px; white-space: nowrap;
+  }
+  .tbtn {
+    font: inherit; font-size: .8rem; color: var(--ink-2);
+    background: var(--paper); border: 1px solid var(--line);
+    padding: .3rem .6rem; border-radius: 8px; cursor: pointer;
+  }
+  .tbtn:hover { color: var(--ink); border-color: var(--ink-2); }
+
+  /* ---------- layout ---------- */
+  .page { padding: clamp(1.5rem, 5vw, 4rem) clamp(1rem, 4vw, 2.5rem) 6rem; }
+  .wrap { max-width: var(--wide); margin: 0 auto; }
+  .prose { max-width: var(--measure); }
+  .prose > * + * { margin-top: 1rem; }
+  .prose > h3 { margin-top: 2.4rem; }
+  .prose > h4 { margin-top: 1.8rem; }
+
+  .lede {
+    font-size: 1.16rem; line-height: 1.55; color: var(--ink-2);
+    max-width: 60ch;
+  }
+  .eyebrow {
+    font-size: .74rem; font-weight: 600; letter-spacing: .11em; text-transform: uppercase;
+    color: var(--ink-2);
+  }
+
+  header.hero { margin-bottom: 3.5rem; }
+  header.hero h1 {
+    font-size: clamp(2.1rem, 6vw, 3.2rem);
+    letter-spacing: -.02em;
+    margin: .5rem 0 .9rem;
+  }
+  .hero-meta {
+    display: flex; flex-wrap: wrap; gap: .5rem .9rem;
+    font-family: var(--f-mono); font-size: .8rem; color: var(--ink-2);
+    margin-top: 1.4rem;
+  }
+  .hero-meta span { white-space: nowrap; }
+  .hero-meta span::before { content: "▚ "; color: var(--pine); }
+
+  /* ---------- section scaffold ---------- */
+  section { margin-top: 4.5rem; scroll-margin-top: 5rem; }
+  .s-head { display: flex; gap: 1rem; align-items: baseline; margin-bottom: 1.4rem; }
+  .s-num {
+    font-family: var(--f-mono); font-size: .95rem; font-weight: 500;
+    color: var(--pine); flex: none; padding-top: .15rem;
+  }
+  .s-head h2 { font-size: clamp(1.4rem, 3.6vw, 1.9rem); letter-spacing: -.015em; }
+
+  /* ---------- callouts ---------- */
+  .verdict {
+    border: 1px solid color-mix(in srgb, var(--pine) 34%, var(--line));
+    background: linear-gradient(180deg, color-mix(in srgb, var(--pine) 9%, var(--paper)), var(--paper));
+    border-radius: 14px;
+    padding: 1.5rem 1.6rem;
+    box-shadow: var(--shadow);
+  }
+  .verdict h3 { font-size: 1.05rem; margin-bottom: .5rem; }
+  .verdict p + p { margin-top: .7rem; }
+  .verdict .q { font-style: italic; color: var(--ink-2); }
+
+  .callout {
+    border-left: 3px solid var(--pine);
+    background: var(--paper-2);
+    border-radius: 0 10px 10px 0;
+    padding: .95rem 1.1rem;
+    font-size: .95rem;
+  }
+  .callout.warn { border-left-color: var(--warn); }
+  .callout.crit { border-left-color: var(--crit); }
+  .callout b { font-family: var(--f-display); }
+
+  /* ---------- lists ---------- */
+  .prose ul, .prose ol { margin: 0; padding-left: 1.3rem; }
+  .prose li { margin-top: .4rem; }
+  .prose li::marker { color: var(--pine); }
+  ul.tight li { margin-top: .25rem; }
+
+  dl.defs { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1.1rem; margin: 0; }
+  dl.defs dt { font-family: var(--f-mono); font-size: .82rem; color: var(--pine); padding-top: .12rem; }
+  dl.defs dd { margin: 0; }
+  @media (max-width: 620px) { dl.defs { grid-template-columns: 1fr; gap: .1rem 0; } dl.defs dd { margin-bottom: .6rem; } }
+
+  /* ---------- tables ---------- */
+  .scroll { overflow-x: auto; margin: 1.5rem 0; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+  table { border-collapse: collapse; width: 100%; font-size: .875rem; }
+  caption {
+    text-align: left; padding: .8rem 1rem; font-family: var(--f-mono); font-size: .8rem;
+    color: var(--ink-2); border-bottom: 1px solid var(--line); background: var(--paper-2);
+  }
+  th, td { text-align: left; padding: .6rem .9rem; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+  th { font-size: .74rem; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+  tbody tr:last-child td, tbody tr:last-child td { border-bottom: none; }
+  table tr:last-child td { border-bottom: none; }
+  td.f, td code, .mono { font-family: var(--f-mono); font-size: .82rem; }
+  td.f { color: var(--pine); white-space: nowrap; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- pills / chips ---------- */
+  .pill {
+    display: inline-block; font-family: var(--f-mono); font-size: .72rem; font-weight: 500;
+    padding: .12rem .5rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap;
+  }
+  .p-ok { color: var(--ok); }
+  .p-warn { color: var(--warn); }
+  .p-crit { color: var(--crit); }
+  .p-air { color: var(--airbnb); }
+  .p-book { color: var(--booking); }
+  .p-man { color: var(--manual); }
+  .p-pine { color: var(--pine); }
+
+  /* ---------- figures ---------- */
+  figure { margin: 2rem 0; padding: 1.4rem 1.2rem 1.1rem; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+  figure .fig-scroll { overflow-x: auto; }
+  figure svg { display: block; max-width: 100%; height: auto; margin: 0 auto; min-width: 560px; }
+  figcaption { margin-top: 1rem; font-size: .85rem; color: var(--ink-2); max-width: 74ch; }
+  figcaption b { color: var(--ink); font-family: var(--f-display); font-weight: 600; }
+  .legend { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; margin-top: .7rem; font-size: .78rem; color: var(--ink-2); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: .4rem; vertical-align: -1px; }
+
+  /* svg helpers */
+  .svg-box { fill: var(--paper-2); stroke: var(--ink-2); stroke-width: 1.4; }
+  .svg-ink { fill: var(--ink); }
+  .svg-mut { fill: var(--ink-2); }
+  .svg-line { stroke: var(--ink-2); stroke-width: 1.6; fill: none; }
+  .svg-pine { stroke: var(--pine); fill: none; stroke-width: 1.8; }
+  .svg-pine-f { fill: var(--pine); }
+  .svg-crit { stroke: var(--crit); fill: none; stroke-width: 1.8; }
+  .svg-crit-f { fill: var(--crit); }
+  text { font-family: var(--f-body); }
+  .t-mono { font-family: var(--f-mono); }
+
+  /* ---------- timeline ---------- */
+  .timeline { margin-top: 2rem; border-left: 2px solid var(--line); padding-left: 1.6rem; display: flex; flex-direction: column; gap: 2rem; }
+  .phase { position: relative; }
+  .phase::before {
+    content: attr(data-p);
+    position: absolute; left: calc(-1.6rem - 1px); transform: translateX(-50%);
+    width: 2rem; height: 2rem; display: grid; place-items: center;
+    font-family: var(--f-mono); font-size: .8rem; font-weight: 500; color: var(--paper);
+    background: var(--pine); border-radius: 50%;
+  }
+  .phase h3 { font-size: 1.12rem; margin-bottom: .3rem; }
+  .phase .sub { font-size: .8rem; color: var(--ink-2); font-family: var(--f-mono); margin-bottom: .7rem; }
+  .phase ul { margin: 0; padding-left: 1.2rem; font-size: .92rem; }
+  .phase .exit { margin-top: .6rem; font-size: .86rem; }
+  .phase .exit b { color: var(--ok); font-family: var(--f-display); }
+
+  hr.rule { border: none; border-top: 1px solid var(--line); margin: 4.5rem 0 0; }
+
+  .foot { margin-top: 3rem; font-size: .82rem; color: var(--ink-2); }
+  .foot a { word-break: break-word; }
+
+  @media (max-width: 640px) {
+    .s-head { flex-direction: column; gap: .2rem; }
+    figure svg { min-width: 520px; }
+  }
+</style>
+
+<div class="bar">
+  <div class="mark">
+    <svg width="26" height="20" viewBox="0 0 26 20" aria-hidden="true" fill="none">
+      <path d="M4 19 L4 8 L7 5 L10 8 L10 19 Z" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M11 19 L11 4 L14.5 1 L18 4 L18 19 Z" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M19 19 L19 9 L21.5 6.5 L24 9 L24 19 Z" stroke="currentColor" stroke-width="1.5"/>
+      <line x1="1" y1="19" x2="26" y2="19" stroke="currentColor" stroke-width="1.5"/>
+    </svg>
+    <b>Cottage Woodside &middot; Sync Engine</b>
+  </div>
+  <div class="bar-right">
+    <span class="tag">Phase 1 &mdash; Architecture</span>
+    <button class="tbtn" id="theme" type="button" aria-label="Toggle colour theme">Theme</button>
+  </div>
+</div>
+
+<div class="page">
+<div class="wrap">
+
+  <header class="hero prose">
+    <p class="eyebrow">Feasibility &amp; architecture brief</p>
+    <h1>A room-level calendar sync engine for a 5-room lodge in Mestia</h1>
+    <p class="lede">Twelve inbound iCal feeds, five physical rooms, twelve outbound iCal feeds, and one honest constraint: nobody outside Airbnb&rsquo;s and Booking.com&rsquo;s partner programmes can make either platform read a calendar faster than its own refresh cycle. This document says what that means, what to build anyway, and why it still cuts double-booking risk.</p>
+    <div class="hero-meta">
+      <span>Property: Cottage Woodside, Mestia, Georgia</span>
+      <span>Scope: personal MVP, multi-property-ready</span>
+      <span>Method: official iCal only &mdash; no scraping, no private APIs</span>
+      <span>Date: 30 Aug 2026</span>
+    </div>
+  </header>
+
+  <!-- 01 -->
+  <section id="verdict">
+    <div class="s-head"><span class="s-num">01</span><h2>Feasibility verdict</h2></div>
+    <div class="prose">
+      <p><strong>The system is worth building, and it will reduce double bookings &mdash; but not by making the platforms sync faster.</strong> With iCal as the only sanctioned integration for a non-channel-manager property, the propagation floor is set by each platform&rsquo;s own import cycle: roughly <strong>up to 3 hours to Airbnb</strong> and <strong>up to 4 hours (tail to 24 h) to Booking.com</strong>. No server you run can shorten that hop.</p>
+      <p>What the engine <em>can</em> do: collapse every other segment of the delay to seconds, compute availability at the level of the physical room so a booking on the &ldquo;Entire Lodge&rdquo; listing correctly blocks all five rooms everywhere, keep twelve outbound feeds mutually consistent, detect genuine conflicts instead of silently overwriting, and &mdash; the part that actually saves you &mdash; tell you the moment an exposure window opens so you can hit &ldquo;Sync now&rdquo; in the other platform&rsquo;s extranet by hand.</p>
+
+      <div class="verdict">
+        <h3>Can my own server make Airbnb and Booking.com update each other faster than native iCal sync?</h3>
+        <p class="q">Answered plainly, not aspirationally:</p>
+        <p><strong>For the fetch cycle &mdash; no.</strong> Airbnb refreshes imported calendars about every 3 hours; Booking.com every 2&ndash;4 hours and less reliably. Both are pull-only, unauthenticated, whole-file, no push, no webhook, no &ldquo;refresh now&rdquo; API for non-partners. Your server is a passive origin they poll on their schedule.</p>
+        <p><strong>For everything else &mdash; yes, materially.</strong> Your detection lag drops to minutes; your feeds are always correct before they&rsquo;re fetched; the room-level union across combined listings is something native feed-to-feed sync <em>cannot express at all</em>; and the dashboard converts an invisible multi-hour risk window into an alert you can act on in ten minutes.</p>
+        <p><strong>Net:</strong> meaningfully lower double-booking risk and correct multi-listing behaviour &mdash; but not real time, and honest UI copy must never call it real time.</p>
+      </div>
+
+      <h3>The listing topology this must model</h3>
+      <p>The unit of availability is the <strong>room</strong>, not the property. Five physical rooms are exposed as <strong>seventeen sellable calendars</strong> &mdash; wait, twelve feeds across the two platforms:</p>
+      <ul class="tight">
+        <li><strong>Booking.com &mdash; 5 feeds.</strong> One room-type listing per physical room. Resolution is 1:1 and trivial.</li>
+        <li><strong>Airbnb &mdash; 7 feeds.</strong> Five individual room listings (Woodside&nbsp;#1&ndash;#5), plus &ldquo;Entire 5BR Lodge&rdquo; (covers rooms 1&ndash;5), plus &ldquo;2-Bedroom Family Suite&rdquo; (covers 2 specific rooms). The combined listings are <em>views</em> of the same rooms, not extra inventory.</li>
+      </ul>
+      <p>Every inbound event resolves to one or more rooms; every outbound feed is the <em>union</em> of blocked status across the rooms its listing covers. This mapping is a first-class table in the schema, not a later patch.</p>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section id="airbnb">
+    <div class="s-head"><span class="s-num">02</span><h2>Airbnb iCal &mdash; exact limitations</h2></div>
+    <div class="prose">
+      <dl class="defs">
+        <dt>refresh in</dt>
+        <dd>Airbnb re-imports connected external calendars on a cycle it states as <strong>&ldquo;every 3 hours&rdquo;</strong>; operators observe 2&ndash;4 h typically and occasional stretches toward 24 h. When several feeds are connected they refresh at independent times. You cannot configure or query this.</dd>
+        <dt>manual refresh</dt>
+        <dd>A button exists in the host calendar UI but is <strong>rate-limited</strong> (&ldquo;if you exceed that amount of updates, you&rsquo;ll need to wait until the next automatic update&rdquo;) and is a <strong>human action in a browser</strong> &mdash; out of scope to automate under our constraints.</dd>
+        <dt>refresh out</dt>
+        <dd>Airbnb&rsquo;s <em>export</em> `.ics` is generated on request and reflects a new reservation within about 1&ndash;2 minutes. The bottleneck is always the import side, never the export side.</dd>
+        <dt>event content</dt>
+        <dd>Sparse. <code>SUMMARY</code> is typically <code>Reserved</code> or <code>Airbnb (Not available)</code>; <code>DESCRIPTION</code> sometimes carries a reservation-details URL and the last 4 digits of the guest phone. No guest name, no price, no room breakdown.</dd>
+        <dt>cancellations</dt>
+        <dd>No tombstone. A cancelled or moved reservation simply <strong>disappears</strong> from the feed on the next fetch. Detection requires diffing against the previous snapshot &mdash; and guarding against a truncated feed causing a false mass-cancel.</dd>
+        <dt>date semantics</dt>
+        <dd>All-day <code>VALUE=DATE</code> events; <code>DTEND</code> is <strong>exclusive</strong> &mdash; checkout day is not blocked. Turnover-day logic and buffer days are ours to add.</dd>
+        <dt>horizon</dt>
+        <dd>Only ~2 years of data is imported from an external calendar. Imported blocks cannot be paused, only disconnected.</dd>
+        <dt>combined listings</dt>
+        <dd>Airbnb has <strong>no concept</strong> that &ldquo;Entire Lodge&rdquo; shares inventory with Woodside&nbsp;#1&ndash;#5. Each of the 7 listings is an independent calendar with its own export URL and its own import slots. The grouping logic lives entirely in our system.</dd>
+        <dt>API</dt>
+        <dd>No public API. Access is invite-only via the Preferred/Software Partner programme; Airbnb states it is &ldquo;not accepting new requests.&rdquo; An individual host cannot apply. Reservation webhooks exist only inside that programme.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section id="booking">
+    <div class="s-head"><span class="s-num">03</span><h2>Booking.com iCal &mdash; exact limitations</h2></div>
+    <div class="prose">
+      <dl class="defs">
+        <dt>where</dt>
+        <dd>Extranet &rarr; Rates &amp; Availability &rarr; <strong>Sync calendars</strong> (Calendar Connection). One export URL and any number of import URLs <em>per room-type</em>. Available only when the property is <strong>not</strong> connected to a Connectivity provider &mdash; iCal and channel-manager connectivity are mutually exclusive.</dd>
+        <dt>refresh in</dt>
+        <dd>No published interval. Field reports converge on <strong>2&ndash;4 hours typically, tail to ~24 h</strong>, and consistently <strong>slower and less reliable than Airbnb</strong> &mdash; refreshes are sometimes silently skipped.</dd>
+        <dt>manual refresh</dt>
+        <dd>A &ldquo;Sync now&rdquo; control exists in the extranet. Human-only; not automatable within our constraints.</dd>
+        <dt>parser strictness</dt>
+        <dd>Booking.com&rsquo;s import is picky about feed formatting and has historically <strong>dropped events it doesn&rsquo;t like without reporting an error</strong>. Our generated feeds must be conservative, standards-clean RFC 5545 with stable UIDs.</dd>
+        <dt>event content</dt>
+        <dd>Coarse: <code>SUMMARY:CLOSED - Not available</code> or <code>Reserved</code>, dates only. No guest or price data.</dd>
+        <dt>cancellations</dt>
+        <dd>Same as Airbnb &mdash; event disappears, no tombstone, snapshot diff required.</dd>
+        <dt>rooms</dt>
+        <dd>Booking.com already models each physical room as its own room-type with its own feed pair, so inbound resolution is 1:1. All the mapping complexity is on the Airbnb side.</dd>
+        <dt>API</dt>
+        <dd>The Connectivity API (real-time reservation retrieval, availability push, webhooks) is for <strong>certified Connectivity Partners only</strong>. Booking.com &ldquo;doesn&rsquo;t accept direct connections from individual properties&rdquo; and is &ldquo;not accepting new registrations&rdquo; on the partner portal. Individuals reach it only <em>through</em> an approved channel manager.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section id="latency">
+    <div class="s-head"><span class="s-num">04</span><h2>Where the delay comes from &amp; expected latency</h2></div>
+    <div class="prose">
+      <p>Propagation of a booking from platform A to platform B decomposes into these segments:</p>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>Delay budget for one cross-platform propagation</caption>
+        <thead><tr><th>Segment</th><th>Typical size</th><th>Controlled by</th></tr></thead>
+        <tbody>
+          <tr><td>Source platform&rsquo;s export <code>.ics</code> reflects the new reservation</td><td class="num">seconds&ndash;2 min</td><td>Airbnb / Booking.com</td></tr>
+          <tr><td>CDN / HTTP caching on the source export endpoint</td><td class="num">0&ndash;15 min</td><td>Airbnb / Booking.com</td></tr>
+          <tr><td><strong>Our poll interval for that feed</strong></td><td class="num">avg &frac12; &times; interval &rarr; ~1.5 min at 3 min</td><td><span class="pill p-pine">the sync engine</span></td></tr>
+          <tr><td>Parse &rarr; resolve to rooms &rarr; canonical recompute &rarr; regenerate feeds</td><td class="num">&lt; 5 s</td><td><span class="pill p-pine">the sync engine</span></td></tr>
+          <tr><td>Cache headers on our outbound feed</td><td class="num">0 (we send <code>no-cache</code>)</td><td><span class="pill p-pine">the sync engine</span></td></tr>
+          <tr><td><strong>Destination platform re-imports our feed</strong></td><td class="num">Airbnb 0&ndash;3 h &middot; Booking 0&ndash;4 h (tail 24 h)</td><td><span class="pill p-crit">Airbnb / Booking.com</span></td></tr>
+          <tr><td>Destination&rsquo;s internal processing of the imported block</td><td class="num">seconds&ndash;minutes</td><td>Airbnb / Booking.com</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <figure>
+      <div class="fig-scroll">
+        <svg viewBox="0 0 980 300" role="img" aria-label="Two horizontal bars comparing the delay budget. The upper bar shows source export, poll interval and engine processing together spanning only a few minutes, then a broken axis, then a very long segment for the destination platform's re-import cycle of zero to three or four hours. The lower bar replaces that long segment with a short one to five minute segment labelled manual Sync now in the extranet.">
+          <!-- axis baseline -->
+          <text x="40" y="34" class="t-mono svg-mut" font-size="12">new booking on platform A  ──▶  block visible on platform B</text>
+
+          <!-- BAR A -->
+          <text x="40" y="70" class="svg-ink" font-size="12.5" font-weight="600">Default iCal path</text>
+          <g>
+            <rect x="40"  y="80" width="70"  height="42" class="svg-box"/>
+            <rect x="110" y="80" width="80"  height="42" fill="var(--pine)" opacity="0.85"/>
+            <rect x="190" y="80" width="18"  height="42" fill="var(--pine-br)"/>
+            <!-- break -->
+            <line x1="214" y1="74" x2="226" y2="128" class="svg-mut" stroke="currentColor" stroke-width="1.4"/>
+            <line x1="222" y1="74" x2="234" y2="128" class="svg-mut" stroke="currentColor" stroke-width="1.4"/>
+            <rect x="240" y="80" width="700" height="42" fill="var(--crit)" opacity="0.82"/>
+          </g>
+          <text x="42"  y="105" fill="#fff" font-size="10.5">export</text>
+          <text x="42"  y="118" fill="#fff" font-size="10.5">~1&ndash;2m</text>
+          <text x="118" y="105" fill="#fff" font-size="10.5">poll</text>
+          <text x="118" y="118" fill="#fff" font-size="10.5">~1.5m</text>
+          <text x="590" y="99" fill="#fff" font-size="12" text-anchor="middle" font-weight="600">destination re-import cycle</text>
+          <text x="590" y="115" fill="#fff" font-size="11" text-anchor="middle">0 to 3 h (Airbnb) / 0 to 4 h, tail 24 h (Booking.com)</text>
+
+          <!-- BAR B -->
+          <text x="40" y="176" class="svg-ink" font-size="12.5" font-weight="600">With a manual refresh in the destination extranet</text>
+          <g>
+            <rect x="40"  y="186" width="70" height="42" class="svg-box"/>
+            <rect x="110" y="186" width="80" height="42" fill="var(--pine)" opacity="0.85"/>
+            <rect x="190" y="186" width="18" height="42" fill="var(--pine-br)"/>
+            <line x1="214" y1="180" x2="226" y2="234" class="svg-mut" stroke="currentColor" stroke-width="1.4"/>
+            <line x1="222" y1="180" x2="234" y2="234" class="svg-mut" stroke="currentColor" stroke-width="1.4"/>
+            <rect x="240" y="186" width="90"  height="42" fill="var(--warn)" opacity="0.9"/>
+            <rect x="330" y="186" width="610" height="42" fill="none" stroke="var(--ink-2)" stroke-width="1.2" stroke-dasharray="4 4"/>
+          </g>
+          <text x="285" y="205" fill="#fff" font-size="10.5" text-anchor="middle">~1&ndash;5 min</text>
+          <text x="285" y="218" fill="#fff" font-size="10.5" text-anchor="middle">manual</text>
+          <text x="635" y="211" class="svg-mut" font-size="11" text-anchor="middle">time saved &mdash; requires a human in the extranet</text>
+
+          <!-- scale ticks -->
+          <text x="40"  y="258" class="t-mono svg-mut" font-size="10">t = 0</text>
+          <text x="205" y="258" class="t-mono svg-mut" font-size="10">~3 min</text>
+          <text x="930" y="258" class="t-mono svg-mut" font-size="10" text-anchor="end">hours &rarr;</text>
+        </svg>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--pine)"></i>controlled by the sync engine</span>
+        <span><i style="background:var(--crit)"></i>controlled by the platform</span>
+        <span><i style="background:var(--warn)"></i>manual human action</span>
+      </div>
+      <figcaption><b>Everything the sync engine controls sums to single-digit minutes.</b> The dominant term is the destination platform&rsquo;s own import cycle, which no non-partner integration can shorten &mdash; except by a manual &ldquo;Sync now&rdquo; in the extranet, which the dashboard can prompt but a person must perform.</figcaption>
+    </figure>
+
+    <div class="prose">
+      <h3>Realistic end-to-end numbers</h3>
+      <dl class="defs">
+        <dt>detect</dt><dd>New booking reflected in our canonical state: <strong>2&ndash;5 minutes</strong> (source export freshness + half the poll interval + processing).</dd>
+        <dt>&rarr; Airbnb</dt><dd><strong>~5 min to 3 h</strong>, typical ~1&ndash;1.5 h.</dd>
+        <dt>&rarr; Booking.com</dt><dd><strong>~5 min to 4 h</strong>, typical ~2 h, tail to 24 h if a refresh is skipped.</dd>
+        <dt>with manual</dt><dd>If you open the destination extranet and press &ldquo;Sync now&rdquo; after the dashboard alerts you: <strong>~10 minutes end-to-end.</strong></dd>
+        <dt>vs. native</dt><dd>Pasting Airbnb&rsquo;s export URL straight into Booking.com has the <em>same</em> import-hour floor, <em>cannot</em> express the combined-listing union at all, and gives no alerting. Strictly worse.</dd>
+      </dl>
+      <div class="callout">Polling faster than ~1&ndash;2 minutes buys nothing: it cannot beat the source export&rsquo;s own freshness, and it raises the chance of Airbnb/Booking.com rate-limiting or throttling the origin. <b>Default: 3 minutes</b>, configurable 1&ndash;5.</div>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section id="improvable">
+    <div class="s-head"><span class="s-num">05</span><h2>What is realistically improvable &mdash; and what is not</h2></div>
+    <div class="scroll">
+      <table>
+        <caption>Improvable by this system vs. requires official Connectivity / Partner API access</caption>
+        <thead><tr><th>Concern</th><th>Improvable here?</th><th>How / why not</th></tr></thead>
+        <tbody>
+          <tr><td>Our own detection lag</td><td><span class="pill p-ok">yes</span></td><td>Poll every 1&ndash;5 min; conditional requests keep it cheap.</td></tr>
+          <tr><td>Feed correct before the platform fetches it</td><td><span class="pill p-ok">yes</span></td><td>Regenerate on every canonical change; serve <code>no-cache</code>.</td></tr>
+          <tr><td>Combined-listing union (Lodge = rooms 1&ndash;5)</td><td><span class="pill p-ok">yes</span></td><td>Only achievable with a room-level canonical model. Native feed-to-feed cannot do it.</td></tr>
+          <tr><td>Fan-out consistency across all 12 feeds</td><td><span class="pill p-ok">yes</span></td><td>One canonical recompute drives every affected outbound feed atomically.</td></tr>
+          <tr><td>Genuine double-booking detection</td><td><span class="pill p-ok">yes</span></td><td>Overlap check per room across sources; both records preserved and flagged.</td></tr>
+          <tr><td>Loop / echo suppression</td><td><span class="pill p-ok">yes</span></td><td>Provenance + normalized room+date fingerprint (&sect;09).</td></tr>
+          <tr><td>Time-to-human-intervention</td><td><span class="pill p-ok">yes</span></td><td>Alert with a concrete exposure-window estimate &rarr; you press &ldquo;Sync now&rdquo; manually.</td></tr>
+          <tr><td>Airbnb&rsquo;s ~3 h import cycle</td><td><span class="pill p-crit">no</span></td><td>Set by Airbnb; no config, no API for non-partners.</td></tr>
+          <tr><td>Booking.com&rsquo;s 2&ndash;4 h import cycle</td><td><span class="pill p-crit">no</span></td><td>Set by Booking.com; iCal excludes Connectivity API use.</td></tr>
+          <tr><td>Push / webhook on a new reservation</td><td><span class="pill p-crit">no</span></td><td>Exists only inside the partner programmes.</td></tr>
+          <tr><td>Programmatically forcing a remote refresh</td><td><span class="pill p-crit">no</span></td><td>No such endpoint; the extranet button is human-only.</td></tr>
+          <tr><td>Guaranteed sub-hour two-way propagation</td><td><span class="pill p-crit">no</span></td><td>Requires a channel manager that already holds both partner integrations.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="prose">
+      <h3>Is there a fundamentally better route?</h3>
+      <p>Yes, one: become the <em>customer</em> of a channel manager that is already both an Airbnb Preferred Software Partner and a Booking.com Connectivity Partner (Beds24 and Hostaway are the usual picks for odd multi-unit / room-type-with-combined-listing setups; Beds24 models sub-rooms natively). That buys genuine near-real-time two-way sync via the official APIs and reservation webhooks &mdash; the thing a non-partner structurally cannot get. Trade-offs: a monthly fee, less control, your exact 7-Airbnb-listings-over-5-rooms shape still needs careful mapping in their model, and you lose Booking.com iCal while connected.</p>
+      <p><strong>Recommended path:</strong> build the room-canonical engine now for correctness, observability and the combined-listing logic that nothing off-the-shelf gives you cleanly; keep the ingestion and outbound layers as <em>adapters</em> so a partner channel manager can later be added as just another source/sink without a rewrite (&sect;22 in the brief).</p>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section id="architecture">
+    <div class="s-head"><span class="s-num">06</span><h2>Recommended room-aware architecture</h2></div>
+    <div class="prose">
+      <p>Five layers, each a plain TypeScript module set in <code>src/domain</code> with no framework imports, wrapped by thin Next.js route handlers and one worker process.</p>
+      <ol>
+        <li><strong>Ingestion adapters</strong> &mdash; one per source feed. SSRF-guarded fetch with conditional headers and backoff &rarr; raw snapshot &rarr; parse (<code>node-ical</code>) &rarr; normalized <code>SourceEvent[]</code> in the property timezone.</li>
+        <li><strong>Resolution</strong> &mdash; each <code>SourceEvent</code> is mapped to physical room(s) through <code>ListingRoom</code>, and tagged with a <code>sourceEventGroupId</code> so the five room-rows born from one &ldquo;Entire Lodge&rdquo; event keep shared provenance.</li>
+        <li><strong>Reconciliation</strong> &mdash; diff resolved events against stored <code>Reservation</code> rows: NEW / MODIFIED / CANCELLED, with a truncated-feed guard; run the loop/echo check; run per-room overlap detection.</li>
+        <li><strong>Canonical availability</strong> &mdash; pure function <code>(reservations, manualBlocks, buffers) &rarr; AvailabilityBlock[]</code> per room per date. <code>BLOCKED</code> if any active source covers it; reason chosen by priority (&sect;10).</li>
+        <li><strong>Outbound generation</strong> &mdash; for every listing whose mapped rooms intersect the changed set, regenerate its <code>.ics</code> from the <em>union</em> of its rooms&rsquo; canonical blocks, coalesced into VEVENTs with deterministic UIDs; publish behind a high-entropy token.</li>
+      </ol>
+    </div>
+
+    <figure>
+      <div class="fig-scroll">
+        <svg viewBox="0 0 980 440" role="img" aria-label="Left to right pipeline. Twelve source feeds (seven Airbnb, five Booking.com) are fetched every three minutes into an Ingest stage (fetch with SSRF guard, parse, normalize). Events pass to a Resolve-to-rooms stage that maps each listing to physical rooms, with the Entire Lodge listing fanning out to rooms one through five and the 2BR Suite to two rooms. Resolved reservations feed a Canonical availability store keyed by room and date, blocked if any source blocks it. On change, twelve outbound feeds are regenerated as the union across each listing's mapped rooms. A dashed feedback arrow along the bottom shows platforms re-importing every two to four hours, not controllable, and a green arrow shows echoed blocks being caught by fingerprint and suppressed before re-entering Ingest.">
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="svg-ink"/>
+            </marker>
+            <marker id="ah-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="svg-pine-f"/>
+            </marker>
+            <marker id="ah-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" class="svg-crit-f"/>
+            </marker>
+          </defs>
+
+          <!-- Stage 1: sources -->
+          <rect x="20" y="70" width="150" height="150" rx="8" class="svg-box"/>
+          <text x="95" y="94" text-anchor="middle" class="svg-ink" font-size="13" font-weight="600">Source feeds</text>
+          <text x="95" y="114" text-anchor="middle" class="svg-mut" font-size="11">unauth HTTPS .ics</text>
+          <text x="35" y="140" class="t-mono" font-size="10.5" fill="var(--airbnb)">Airbnb &times;7</text>
+          <text x="45" y="156" class="t-mono svg-mut" font-size="9.5">#1&ndash;#5</text>
+          <text x="45" y="169" class="t-mono svg-mut" font-size="9.5">Entire Lodge</text>
+          <text x="45" y="182" class="t-mono svg-mut" font-size="9.5">2BR Suite</text>
+          <text x="35" y="202" class="t-mono" font-size="10.5" fill="var(--booking)">Booking &times;5</text>
+
+          <!-- Stage 2: ingest -->
+          <rect x="225" y="70" width="150" height="150" rx="8" class="svg-box"/>
+          <text x="300" y="94" text-anchor="middle" class="svg-ink" font-size="13" font-weight="600">Ingest</text>
+          <text x="300" y="118" text-anchor="middle" class="svg-mut" font-size="10.5">fetch &middot; SSRF guard</text>
+          <text x="300" y="134" text-anchor="middle" class="svg-mut" font-size="10.5">ETag / backoff</text>
+          <text x="300" y="150" text-anchor="middle" class="svg-mut" font-size="10.5">node-ical parse</text>
+          <text x="300" y="166" text-anchor="middle" class="svg-mut" font-size="10.5">normalize tz</text>
+          <text x="300" y="182" text-anchor="middle" class="svg-mut" font-size="10.5">DTEND exclusive</text>
+
+          <!-- Stage 3: resolve -->
+          <rect x="430" y="70" width="150" height="150" rx="8" class="svg-box"/>
+          <text x="505" y="94" text-anchor="middle" class="svg-ink" font-size="13" font-weight="600">Resolve to rooms</text>
+          <text x="505" y="114" text-anchor="middle" class="svg-mut" font-size="10.5">ListingRoom map</text>
+          <text x="505" y="129" text-anchor="middle" class="svg-mut" font-size="10.5">+ group id</text>
+          <!-- mini fan-out -->
+          <g class="t-mono">
+            <rect x="446" y="146" width="20" height="16" class="svg-box"/><text x="456" y="158" text-anchor="middle" font-size="9" class="svg-ink">R1</text>
+            <rect x="470" y="146" width="20" height="16" class="svg-box"/><text x="480" y="158" text-anchor="middle" font-size="9" class="svg-ink">R2</text>
+            <rect x="494" y="146" width="20" height="16" class="svg-box"/><text x="504" y="158" text-anchor="middle" font-size="9" class="svg-ink">R3</text>
+            <rect x="518" y="146" width="20" height="16" class="svg-box"/><text x="528" y="158" text-anchor="middle" font-size="9" class="svg-ink">R4</text>
+            <rect x="542" y="146" width="20" height="16" class="svg-box"/><text x="552" y="158" text-anchor="middle" font-size="9" class="svg-ink">R5</text>
+          </g>
+          <text x="446" y="182" class="svg-mut" font-size="9">Lodge &rarr; R1..R5</text>
+          <text x="446" y="194" class="svg-mut" font-size="9">Suite &rarr; R2,R3</text>
+
+          <!-- Stage 4: canonical -->
+          <path d="M635 78 h150 v134 a75 10 0 0 1 -150 0 v-134 z" class="svg-box"/>
+          <ellipse cx="710" cy="78" rx="75" ry="10" class="svg-box"/>
+          <text x="710" y="112" text-anchor="middle" class="svg-ink" font-size="13" font-weight="600">Canonical</text>
+          <text x="710" y="134" text-anchor="middle" class="svg-mut" font-size="10.5">room &times; date</text>
+          <text x="710" y="150" text-anchor="middle" class="svg-mut" font-size="10.5">BLOCKED if any</text>
+          <text x="710" y="166" text-anchor="middle" class="svg-mut" font-size="10.5">source blocks it</text>
+          <text x="710" y="188" text-anchor="middle" class="svg-mut" font-size="10.5">+ priority reason</text>
+
+          <!-- Stage 5: outbound -->
+          <rect x="840" y="70" width="120" height="150" rx="8" class="svg-box"/>
+          <text x="900" y="94" text-anchor="middle" class="svg-ink" font-size="13" font-weight="600">Outbound</text>
+          <text x="900" y="116" text-anchor="middle" class="svg-mut" font-size="10.5">7 + 5 feeds</text>
+          <text x="900" y="138" text-anchor="middle" class="svg-mut" font-size="10.5">union across</text>
+          <text x="900" y="153" text-anchor="middle" class="svg-mut" font-size="10.5">mapped rooms</text>
+          <text x="900" y="175" text-anchor="middle" class="svg-mut" font-size="10.5">token URL</text>
+          <text x="900" y="190" text-anchor="middle" class="svg-mut" font-size="10.5">no-cache</text>
+
+          <!-- arrows -->
+          <line x1="172" y1="145" x2="223" y2="145" class="svg-line" marker-end="url(#ah)"/>
+          <text x="197" y="136" text-anchor="middle" class="svg-mut t-mono" font-size="9">GET /3min</text>
+          <line x1="377" y1="145" x2="428" y2="145" class="svg-line" marker-end="url(#ah)"/>
+          <text x="402" y="136" text-anchor="middle" class="svg-mut t-mono" font-size="9">per event</text>
+          <line x1="582" y1="145" x2="633" y2="145" class="svg-line" marker-end="url(#ah)"/>
+          <text x="607" y="136" text-anchor="middle" class="svg-mut t-mono" font-size="9">fan-out</text>
+          <line x1="787" y1="145" x2="838" y2="145" class="svg-line" marker-end="url(#ah)"/>
+          <text x="812" y="136" text-anchor="middle" class="svg-mut t-mono" font-size="9">on change</text>
+
+          <!-- feedback: platform re-import (not controllable) -->
+          <path d="M900 222 v150 H95 v-150" class="svg-crit" stroke-dasharray="6 5" marker-end="url(#ah-c)"/>
+          <text x="500" y="392" text-anchor="middle" class="svg-crit-f" font-size="11" font-weight="600">platforms re-import our feeds every ~2&ndash;4 h &mdash; not controllable</text>
+
+          <!-- echo suppression -->
+          <path d="M300 372 v-150" class="svg-pine" marker-end="url(#ah-p)"/>
+          <text x="312" y="300" class="svg-pine-f" font-size="10">echo &rarr; fingerprint</text>
+          <text x="312" y="314" class="svg-pine-f" font-size="10">match &rarr; suppressed</text>
+        </svg>
+      </div>
+      <figcaption><b>Every source event is resolved to physical rooms before it touches canonical state, and every outbound feed is generated from canonical room availability &mdash; never copied from a source event.</b> The dashed return path is the platforms&rsquo; own multi-hour import cycle; the green path is our engine recognising a block it emitted when the other platform hands it back.</figcaption>
+    </figure>
+  </section>
+
+  <!-- 07 -->
+  <section id="schema">
+    <div class="s-head"><span class="s-num">07</span><h2>Database schema proposal</h2></div>
+    <div class="prose">
+      <p>PostgreSQL via Prisma. Manual blocks are represented as <code>Reservation</code> rows with <code>source = MANUAL</code> and a null <code>sourceListingId</code> &mdash; one record type for all overlap and priority logic. <code>AvailabilityBlock</code> is the derived, materialised canonical projection. Every physical-room-owned table is keyed through <code>Room</code>, so adding a <code>Property</code> table later touches only <code>Room</code>.</p>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>enum types</caption>
+        <tbody>
+          <tr><td class="f">Platform</td><td><code>AIRBNB</code> &middot; <code>BOOKING</code></td></tr>
+          <tr><td class="f">Source</td><td><code>AIRBNB</code> &middot; <code>BOOKING</code> &middot; <code>MANUAL</code></td></tr>
+          <tr><td class="f">ListingKind</td><td><code>AIRBNB_INDIVIDUAL</code> &middot; <code>AIRBNB_COMBINED</code> &middot; <code>BOOKING_ROOMTYPE</code></td></tr>
+          <tr><td class="f">ReservationStatus</td><td><code>CONFIRMED</code> &middot; <code>BLOCKED</code> &middot; <code>CANCELLED</code> &middot; <code>UNKNOWN</code></td></tr>
+          <tr><td class="f">BlockReason</td><td><code>RESERVATION</code> &middot; <code>MANUAL</code> &middot; <code>IMPORTED_BLOCK</code> &middot; <code>UNKNOWN</code></td></tr>
+          <tr><td class="f">ConflictStatus</td><td><code>OPEN</code> &middot; <code>ACKNOWLEDGED</code> &middot; <code>RESOLVED</code></td></tr>
+          <tr><td class="f">SyncTrigger</td><td><code>SCHEDULED</code> &middot; <code>CRON</code> &middot; <code>MANUAL_ALL</code> &middot; <code>MANUAL_ROOM</code> &middot; <code>MANUAL_FEED</code></td></tr>
+          <tr><td class="f">SyncRunStatus</td><td><code>RUNNING</code> &middot; <code>SUCCESS</code> &middot; <code>PARTIAL</code> &middot; <code>FAILED</code></td></tr>
+          <tr><td class="f">SyncEventLevel</td><td><code>INFO</code> &middot; <code>WARN</code> &middot; <code>ERROR</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>PropertyConfig &mdash; singleton (becomes Property row per site later)</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">id</td><td>string cuid</td><td>single row for MVP</td></tr>
+          <tr><td class="f">name</td><td>string</td><td>&ldquo;Cottage Woodside&rdquo;</td></tr>
+          <tr><td class="f">timezone</td><td>string</td><td>IANA, e.g. <code>Asia/Tbilisi</code> (UTC+4, no DST)</td></tr>
+          <tr><td class="f">pollIntervalSeconds</td><td>int</td><td>default 180, range 60&ndash;300</td></tr>
+          <tr><td class="f">minStayDefault</td><td>int?</td><td>informational for MVP (iCal can&rsquo;t express min-stay)</td></tr>
+          <tr><td class="f">bufferDaysBefore / After</td><td>int</td><td>prep days applied around CONFIRMED reservations</td></tr>
+          <tr><td class="f">noSyncAlertMinutes</td><td>int</td><td>alert if no successful full sync in this window</td></tr>
+          <tr><td class="f">conflictWidensBlocks</td><td>bool</td><td>fail-safe: block disputed dates on all other feeds while a conflict is OPEN</td></tr>
+          <tr><td class="f">unknownStatusBlocks</td><td>bool</td><td>treat <code>UNKNOWN</code> events as blocking (recommended true)</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>Room</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">id</td><td>string cuid</td><td></td></tr>
+          <tr><td class="f">name</td><td>string</td><td>&ldquo;Room 3 / Ushba&rdquo;</td></tr>
+          <tr><td class="f">slug</td><td>string unique</td><td><code>room-3</code></td></tr>
+          <tr><td class="f">description</td><td>string?</td><td></td></tr>
+          <tr><td class="f">sortOrder</td><td>int</td><td>dashboard ordering</td></tr>
+          <tr><td class="f">createdAt / updatedAt</td><td>timestamptz</td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>ListingMapping &mdash; one row per sellable calendar (12 total)</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">id</td><td>string cuid</td><td></td></tr>
+          <tr><td class="f">platform</td><td>Platform</td><td></td></tr>
+          <tr><td class="f">kind</td><td>ListingKind</td><td>drives resolution &amp; UI grouping</td></tr>
+          <tr><td class="f">listingName</td><td>string</td><td>&ldquo;Entire 5BR Lodge&rdquo;</td></tr>
+          <tr><td class="f">icalImportUrlEnc</td><td>bytes</td><td>AES-256-GCM ciphertext &mdash; never returned to the client</td></tr>
+          <tr><td class="f">icalImportUrlIv / Tag</td><td>bytes</td><td>GCM nonce + auth tag</td></tr>
+          <tr><td class="f">icalImportUrlHint</td><td>string</td><td>masked display value, e.g. <code>&hellip;airbnb.com/&hellip;/a1b2</code></td></tr>
+          <tr><td class="f">outboundToken</td><td>string unique</td><td>32 bytes CSPRNG, base64url; rotatable</td></tr>
+          <tr><td class="f">isActive</td><td>bool</td><td></td></tr>
+          <tr><td class="f">createdAt / updatedAt</td><td>timestamptz</td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>ListingRoom &mdash; join: which physical rooms a listing covers</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">listingId</td><td>fk ListingMapping</td><td></td></tr>
+          <tr><td class="f">roomId</td><td>fk Room</td><td></td></tr>
+          <tr><td colspan="2" class="mono">@@id([listingId, roomId]) &mdash; 1 row for #1&ndash;#5 &amp; Booking, 2 for Suite, 5 for Lodge</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>FeedState &mdash; 1:1 with ListingMapping, fetch bookkeeping</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">listingId</td><td>fk unique</td><td></td></tr>
+          <tr><td class="f">lastFetchAt / lastSuccessAt</td><td>timestamptz?</td><td>drives dashboard &ldquo;last fetch&rdquo; + no-sync alert</td></tr>
+          <tr><td class="f">lastEtag / lastModified</td><td>string?</td><td>conditional-request headers</td></tr>
+          <tr><td class="f">lastBodyHash</td><td>string?</td><td>sha256; catches servers that ignore conditional headers</td></tr>
+          <tr><td class="f">lastEventCount</td><td>int?</td><td>truncated-feed guard baseline</td></tr>
+          <tr><td class="f">consecutiveFailures</td><td>int</td><td>exponential backoff input</td></tr>
+          <tr><td class="f">nextFetchAt</td><td>timestamptz</td><td>scheduler honours this</td></tr>
+          <tr><td class="f">lastError</td><td>string?</td><td>redacted; never contains the URL</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>Reservation &mdash; one row per (source event &times; room). Universal record incl. manual blocks</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">id</td><td>string cuid</td><td></td></tr>
+          <tr><td class="f">roomId</td><td>fk Room</td><td>the resolved physical room</td></tr>
+          <tr><td class="f">source</td><td>Source</td><td></td></tr>
+          <tr><td class="f">sourceListingId</td><td>fk ListingMapping?</td><td>null for <code>MANUAL</code></td></tr>
+          <tr><td class="f">externalUid</td><td>string</td><td>iCal <code>UID</code>; synth <code>manual:&lt;cuid&gt;</code> for manual. <strong>Primary identity &mdash; never match on SUMMARY text.</strong></td></tr>
+          <tr><td class="f">sourceEventGroupId</td><td>string</td><td><code>hash(sourceListingId + externalUid)</code>; shared by all room-rows from one combined-listing event</td></tr>
+          <tr><td class="f">startDate</td><td>date</td><td>property-tz, inclusive</td></tr>
+          <tr><td class="f">endDate</td><td>date</td><td><strong>exclusive</strong> (checkout day free)</td></tr>
+          <tr><td class="f">status</td><td>ReservationStatus</td><td>from <code>STATUS</code> + SUMMARY refinement</td></tr>
+          <tr><td class="f">summary / description</td><td>string?</td><td>raw, for the event drawer</td></tr>
+          <tr><td class="f">icalCreatedAt / icalLastModifiedAt</td><td>timestamptz?</td><td>from <code>CREATED</code> / <code>LAST-MODIFIED</code></td></tr>
+          <tr><td class="f">fingerprint</td><td>string</td><td><code>sha256(roomId | startDate | endDate)</code> &mdash; loop/echo key (&sect;09)</td></tr>
+          <tr><td class="f">isEchoSuppressed</td><td>bool</td><td>true = recognised re-import of a block we emitted; excluded from canonical &amp; conflict logic</td></tr>
+          <tr><td class="f">firstSeenAt / lastSeenAt</td><td>timestamptz</td><td><code>lastSeenAt</code> &lt; run start &rArr; candidate cancellation</td></tr>
+          <tr><td class="f">cancelledAt</td><td>timestamptz?</td><td>set when the event vanishes from the feed</td></tr>
+          <tr><td class="f">createdAt / updatedAt</td><td>timestamptz</td><td></td></tr>
+          <tr><td colspan="3" class="mono">@@unique([sourceListingId, externalUid, roomId]) &nbsp;·&nbsp; indexes: roomId, source, externalUid, status, startDate, endDate, fingerprint, createdAt</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>AvailabilityBlock &mdash; derived canonical projection (blocked dates only; absence = available)</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">id</td><td>string cuid</td><td></td></tr>
+          <tr><td class="f">roomId</td><td>fk Room</td><td></td></tr>
+          <tr><td class="f">date</td><td>date</td><td>one row per blocked room-day &mdash; ~3.6k rows max, trivial, indexes cleanly</td></tr>
+          <tr><td class="f">reason</td><td>BlockReason</td><td>highest-priority contributor (&sect;10)</td></tr>
+          <tr><td class="f">primaryReservationId</td><td>fk Reservation?</td><td>the record that &ldquo;wins&rdquo; the day</td></tr>
+          <tr><td class="f">contributingCount</td><td>int</td><td>&gt;1 hints at overlap &rarr; see Conflict</td></tr>
+          <tr><td class="f">computedAt</td><td>timestamptz</td><td></td></tr>
+          <tr><td colspan="3" class="mono">@@unique([roomId, date]) &nbsp;·&nbsp; feed generation coalesces consecutive dates into VEVENTs</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>FeedFingerprint &mdash; provenance ledger for loop / echo suppression</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">fingerprint</td><td>string unique</td><td><code>sha256(roomId | startDate | endDate)</code></td></tr>
+          <tr><td class="f">originSource</td><td>Source</td><td>where the block truly originated</td></tr>
+          <tr><td class="f">originListingId</td><td>fk ListingMapping?</td><td></td></tr>
+          <tr><td class="f">originExternalUid</td><td>string</td><td></td></tr>
+          <tr><td class="f">canonicalGroupId</td><td>string</td><td>links to the origin <code>sourceEventGroupId</code></td></tr>
+          <tr><td class="f">emittedToListingIds</td><td>string[]</td><td>listings whose outbound feed we wrote this block into</td></tr>
+          <tr><td class="f">active</td><td>bool</td><td>cleared when the origin reservation is cancelled</td></tr>
+          <tr><td class="f">firstEmittedAt / lastSeenEchoAt</td><td>timestamptz?</td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>Conflict</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">id</td><td>string cuid</td><td></td></tr>
+          <tr><td class="f">roomId</td><td>fk Room</td><td></td></tr>
+          <tr><td class="f">reservationAId / reservationBId</td><td>fk Reservation</td><td>both preserved &mdash; never deleted</td></tr>
+          <tr><td class="f">overlapStart / overlapEnd</td><td>date</td><td>the disputed window</td></tr>
+          <tr><td class="f">status</td><td>ConflictStatus</td><td><code>OPEN</code> on detect</td></tr>
+          <tr><td class="f">note</td><td>string?</td><td>operator annotation</td></tr>
+          <tr><td class="f">detectedAt / resolvedAt</td><td>timestamptz</td><td></td></tr>
+          <tr><td colspan="3" class="mono">@@unique([reservationAId, reservationBId]) &nbsp;·&nbsp; indexes: roomId, status, detectedAt</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>SyncRun &nbsp;/&nbsp; SyncEvent &mdash; the browsable sync log</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">SyncRun.id</td><td>cuid</td><td></td></tr>
+          <tr><td class="f">SyncRun.trigger</td><td>SyncTrigger</td><td></td></tr>
+          <tr><td class="f">SyncRun.listingId / roomId</td><td>fk?</td><td>null = all</td></tr>
+          <tr><td class="f">SyncRun.startedAt / finishedAt</td><td>timestamptz</td><td></td></tr>
+          <tr><td class="f">SyncRun.status</td><td>SyncRunStatus</td><td></td></tr>
+          <tr><td class="f">SyncRun.counts</td><td>int&times;n</td><td>feedsAttempted / Succeeded, changes, conflicts, feedsRegenerated</td></tr>
+          <tr><td class="f">SyncEvent.id</td><td>cuid</td><td></td></tr>
+          <tr><td class="f">SyncEvent.syncRunId</td><td>fk?</td><td></td></tr>
+          <tr><td class="f">SyncEvent.listingId / roomId</td><td>fk?</td><td></td></tr>
+          <tr><td class="f">SyncEvent.level</td><td>SyncEventLevel</td><td></td></tr>
+          <tr><td class="f">SyncEvent.type</td><td>string</td><td><code>FETCH_SUCCESS</code>, <code>FETCH_NOT_MODIFIED</code>, <code>FETCH_FAILED</code>, <code>PARSE_ERROR</code>, <code>RESERVATION_NEW/MODIFIED/CANCELLED</code>, <code>CANONICAL_UPDATED</code>, <code>CONFLICT_DETECTED</code>, <code>LOOP_SUPPRESSED</code>, <code>FEED_REGENERATED</code>, <code>SYNC_COMPLETE</code></td></tr>
+          <tr><td class="f">SyncEvent.message</td><td>string</td><td>human-readable line for the UI</td></tr>
+          <tr><td class="f">SyncEvent.data</td><td>jsonb</td><td>structured detail &mdash; <strong>never the feed URL</strong></td></tr>
+          <tr><td class="f">SyncEvent.createdAt</td><td>timestamptz</td><td>indexed</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>AppUser &mdash; dashboard auth (single admin for MVP)</caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="f">id</td><td>cuid</td><td></td></tr>
+          <tr><td class="f">email</td><td>string unique</td><td>seeded from <code>ADMIN_EMAIL</code></td></tr>
+          <tr><td class="f">passwordHash</td><td>string</td><td>argon2id; seeded from <code>ADMIN_PASSWORD_HASH</code></td></tr>
+          <tr><td class="f">createdAt</td><td>timestamptz</td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section id="algorithm">
+    <div class="s-head"><span class="s-num">08</span><h2>Sync algorithm</h2></div>
+    <div class="prose">
+      <p>The whole cycle is a pure function of <em>(current source feed contents + stored state)</em>. Re-running with no feed change writes nothing but <code>FeedState</code> timestamps and a <code>SYNC_COMPLETE</code> event &mdash; fully idempotent. Feeds are processed independently and concurrently with a small pool; one <code>SyncRun</code> wraps a scheduled pass.</p>
+
+      <h3>Per-feed ingest</h3>
+      <ol>
+        <li><strong>Guard.</strong> Skip if <code>!isActive</code> or <code>now &lt; nextFetchAt</code>. Decrypt <code>icalImportUrl</code>.</li>
+        <li><strong>SSRF check.</strong> Scheme &isin; {http, https}. Resolve DNS; reject if any resolved IP is loopback / private / link-local / ULA / cloud-metadata (<code>169.254.169.254</code>). Connect to the <em>resolved</em> IP with the original Host header. Max 3 redirects, re-validate every hop. Optional host allowlist defaulting to <code>*.airbnb.com</code>, <code>*.booking.com</code>.</li>
+        <li><strong>Fetch.</strong> <code>GET</code> with <code>If-None-Match</code> / <code>If-Modified-Since</code>. 10 s connect, 20 s total.
+          <ul class="tight">
+            <li><code>304</code> &rarr; log <code>FETCH_NOT_MODIFIED</code>, bump <code>lastFetchAt</code>, done.</li>
+            <li>network error / timeout / 5xx &rarr; <code>consecutiveFailures++</code>, <code>nextFetchAt = now + backoff</code> (cap 30 min), <code>FETCH_FAILED</code>, notify if past threshold. Keep last good parsed state.</li>
+            <li><code>200</code> &rarr; sha256 the body; if equal to <code>lastBodyHash</code>, treat as not-modified.</li>
+          </ul>
+        </li>
+        <li><strong>Validate + parse.</strong> Body must contain <code>BEGIN:VCALENDAR</code>. Parse with <code>node-ical</code>. On failure &rarr; <code>PARSE_ERROR</code>, notify, keep last good state, abort this feed only.</li>
+        <li><strong>Normalize</strong> each VEVENT &rarr; <code>SourceEvent</code>: <code>UID</code>; <code>DTSTART</code>/<code>DTEND</code> to property-tz dates; <code>VALUE=DATE</code> &rArr; all-day; missing <code>DTEND</code> &rArr; <code>DTSTART + 1d</code>; <code>DTEND</code> exclusive. Status: <code>STATUS:CANCELLED</code> &rArr; <code>CANCELLED</code>; else SUMMARY matches a &ldquo;reserved&rdquo; pattern &rArr; <code>CONFIRMED</code>; matches &ldquo;not available / closed / blocked&rdquo; &rArr; <code>BLOCKED</code>; else <code>UNKNOWN</code>. UID is identity; SUMMARY only refines status.</li>
+        <li><strong>Resolve rooms.</strong> <code>rooms = ListingRoom[listingId]</code>. Assign <code>sourceEventGroupId = hash(listingId + uid)</code>. Emit one candidate per room.</li>
+      </ol>
+
+      <h3>Reconcile against stored <code>Reservation</code> rows for this listing</h3>
+      <ol>
+        <li><strong>Truncated-feed guard.</strong> If parsed event count dropped &gt; 50% vs <code>lastEventCount</code> (and previous count &gt; small N) &rarr; <code>WARN</code>, notify, <strong>skip auto-cancellation this pass</strong>, still apply adds/modifies.</li>
+        <li><strong>Cancellations.</strong> Stored non-cancelled rows for this listing not present in the incoming <code>(uid, roomId)</code> set &rarr; set <code>CANCELLED</code>, <code>cancelledAt = now</code>, clear the matching <code>FeedFingerprint.active</code>, mark those room/date ranges dirty, <code>RESERVATION_CANCELLED</code>.</li>
+        <li><strong>Matches.</strong> Existing <code>(uid, roomId)</code>: compare <code>startDate/endDate/status/icalLastModifiedAt</code>. Changed &rarr; update in place (keep <code>id</code>), mark old + new ranges dirty, <code>RESERVATION_MODIFIED</code>. Always refresh <code>lastSeenAt</code>, <code>summary</code>. <em>Matching on UID means a date shift is a modify, never a duplicate.</em></li>
+        <li><strong>New candidates</strong> &rarr; run the loop/echo check (&sect;09) before insert. Genuine new &rarr; insert, create/att­ach <code>FeedFingerprint</code>, mark range dirty, <code>RESERVATION_NEW</code>, then overlap check.</li>
+        <li><strong>Overlap check.</strong> For the affected room + range, find other <em>active, non-echo</em> reservations from a different <code>sourceEventGroupId</code> that overlap. Any new pair &rarr; <code>Conflict(OPEN)</code>, <code>CONFLICT_DETECTED</code>, notify. Never mutate either reservation.</li>
+      </ol>
+
+      <h3>Recompute canonical + regenerate feeds</h3>
+      <ol>
+        <li><strong>Canonical</strong> for each dirty room over a bounded window (e.g. today &minus;1 d &hellip; +24 mo): a room-day is <code>BLOCKED</code> if any active reservation (<code>CONFIRMED</code>/<code>BLOCKED</code>, plus <code>UNKNOWN</code> when <code>unknownStatusBlocks</code>) or manual block covers it; extend <code>CONFIRMED</code> ranges by buffer days. <code>reason</code> by priority (&sect;10). If <code>conflictWidensBlocks</code> and an <code>OPEN</code> conflict touches the day, force <code>BLOCKED</code>. Upsert / delete <code>AvailabilityBlock</code> rows; <code>CANONICAL_UPDATED</code> with the date diff.</li>
+        <li><strong>Outbound.</strong> For every listing whose <code>ListingRoom</code> set intersects the changed rooms: rebuild its <code>.ics</code> as the <em>union</em> &mdash; a date is blocked for the listing if <em>any</em> mapped room is blocked. Coalesce consecutive dates; VEVENT per range; <code>UID = woodside-&lt;listingId&gt;-&lt;rangeHash&gt;@sync</code> (deterministic &rArr; stable across regenerations); <code>DTSTART;VALUE=DATE</code>, <code>DTEND;VALUE=DATE</code> exclusive; <code>SUMMARY:Not available</code> (generic &mdash; no room names, no provenance leaked). Store body + version/ETag. Append each contributing origin listing to <code>FeedFingerprint.emittedToListingIds</code>. <code>FEED_REGENERATED</code>.</li>
+        <li><strong>Close the run.</strong> Aggregate counts, set <code>SyncRun.status</code>, <code>SYNC_COMPLETE</code>, update the &ldquo;last successful sync&rdquo; clock behind the no-sync alert.</li>
+      </ol>
+
+      <h3>Serving an outbound feed</h3>
+      <p><code>GET /ical/{platform}/{token}.ics</code> &rarr; look up by <code>outboundToken</code> (unknown &rArr; <code>404</code>), return the cached body with <code>Cache-Control: no-cache, must-revalidate</code> + <code>ETag</code>. Per-token rate limit. No auth by design &mdash; the token <em>is</em> the capability, since platforms cannot send credentials.</p>
+    </div>
+  </section>
+
+  <!-- 09 -->
+  <section id="loop">
+    <div class="s-head"><span class="s-num">09</span><h2>Loop &amp; echo prevention</h2></div>
+    <div class="prose">
+      <p>When we write a block into Airbnb&rsquo;s feed, Airbnb re-exports it in <em>its</em> <code>.ics</code>, and our next fetch sees what looks like a brand-new reservation. Airbnb will not preserve our <code>UID</code>, so the reliable key is a <strong>normalized room + date-range fingerprint</strong> plus <strong>proof that we emitted this exact block into the feed it just arrived on</strong>.</p>
+      <p>For a new candidate on listing <code>L</code> (platform <code>P</code>), fingerprint <code>F = sha256(roomId | start | end)</code>:</p>
+      <dl class="defs">
+        <dt>no F on file</dt><dd>Genuine new reservation. Insert; create <code>FeedFingerprint</code> with this as origin, <code>emittedToListingIds = []</code>.</dd>
+        <dt>F exists, origin&nbsp;&ne;&nbsp;P, <code>L &isin; emittedToListingIds</code>, origin active</dt><dd><strong>Our own echo.</strong> Record the sighting (<code>lastSeenEchoAt</code>), set <code>isEchoSuppressed = true</code> on the row (or skip the row entirely), do <em>not</em> add a canonical contribution, emit <code>LOOP_SUPPRESSED</code>.</dd>
+        <dt>F exists, origin&nbsp;&ne;&nbsp;P, <code>L &notin; emittedToListingIds</code></dt><dd><strong>A real independent booking</strong> on the same room and dates on the other platform. Insert as new &rarr; the overlap check raises a <code>Conflict</code>. This is exactly the double-booking the system exists to catch.</dd>
+        <dt>origin cancelled</dt><dd><code>FeedFingerprint.active = false</code>; a later same-fingerprint event is treated as new, not an echo.</dd>
+      </dl>
+    </div>
+
+    <figure>
+      <div class="fig-scroll">
+        <svg viewBox="0 0 980 320" role="img" aria-label="A Booking.com Room 3 booking is ingested, creating a reservation and a fingerprint record with origin Booking, Room 3, and its dates. Canonical marks Room 3 blocked. The engine emits that block to the Airbnb Room 3, Entire Lodge and 2BR Suite feeds and records those listings in emittedTo. Airbnb re-exports the blocks. On the next fetch the engine sees an apparently new event on the Airbnb Room 3 feed. If the fingerprint matches and that feed is in emittedTo, the event is loop-suppressed. If the fingerprint matches but the feed is not in emittedTo, it is a real double booking and becomes a conflict.">
+          <defs>
+            <marker id="l-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="svg-ink"/></marker>
+            <marker id="l-ah-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="svg-pine-f"/></marker>
+            <marker id="l-ah-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="svg-crit-f"/></marker>
+          </defs>
+
+          <rect x="16" y="30" width="150" height="52" rx="7" class="svg-box"/>
+          <text x="91" y="52" text-anchor="middle" class="svg-ink" font-size="11.5" font-weight="600">Booking.com</text>
+          <text x="91" y="68" text-anchor="middle" class="svg-mut" font-size="10.5">Room 3 booking</text>
+
+          <rect x="206" y="24" width="168" height="64" rx="7" class="svg-box"/>
+          <text x="290" y="44" text-anchor="middle" class="svg-ink" font-size="11.5" font-weight="600">Ingest</text>
+          <text x="290" y="60" text-anchor="middle" class="svg-mut" font-size="9.5">Reservation +</text>
+          <text x="290" y="73" text-anchor="middle" class="t-mono svg-mut" font-size="9">FP{BOOKING·R3·dates}</text>
+
+          <rect x="414" y="30" width="150" height="52" rx="7" class="svg-box"/>
+          <text x="489" y="52" text-anchor="middle" class="svg-ink" font-size="11.5" font-weight="600">Canonical</text>
+          <text x="489" y="68" text-anchor="middle" class="svg-mut" font-size="10.5">R3 blocked</text>
+
+          <rect x="604" y="20" width="164" height="72" rx="7" class="svg-box"/>
+          <text x="686" y="40" text-anchor="middle" class="svg-ink" font-size="11.5" font-weight="600">Emit to Airbnb</text>
+          <text x="686" y="55" text-anchor="middle" class="svg-mut" font-size="9.5">#3, Lodge, Suite feeds</text>
+          <text x="686" y="69" text-anchor="middle" class="t-mono svg-mut" font-size="9">emittedTo += [#3,Lodge,Suite]</text>
+
+          <rect x="808" y="30" width="150" height="52" rx="7" class="svg-box"/>
+          <text x="883" y="49" text-anchor="middle" class="svg-ink" font-size="11.5" font-weight="600">Airbnb</text>
+          <text x="883" y="65" text-anchor="middle" class="svg-mut" font-size="10.5">re-exports blocks</text>
+
+          <line x1="166" y1="56" x2="204" y2="56" class="svg-line" marker-end="url(#l-ah)"/>
+          <line x1="374" y1="56" x2="412" y2="56" class="svg-line" marker-end="url(#l-ah)"/>
+          <line x1="564" y1="56" x2="602" y2="56" class="svg-line" marker-end="url(#l-ah)"/>
+          <line x1="768" y1="56" x2="806" y2="56" class="svg-line" marker-end="url(#l-ah)"/>
+
+          <!-- return -->
+          <path d="M883 82 v54 H290 v-42" class="svg-line" stroke-dasharray="5 4" marker-end="url(#l-ah)"/>
+          <text x="590" y="130" text-anchor="middle" class="svg-mut" font-size="10">next fetch &mdash; &ldquo;new&rdquo; event on Airbnb #3 feed</text>
+
+          <rect x="206" y="150" width="168" height="40" rx="7" class="svg-box"/>
+          <text x="290" y="174" text-anchor="middle" class="svg-ink" font-size="10.5">evaluate fingerprint F</text>
+
+          <path d="M374 168 H470" class="svg-pine" marker-end="url(#l-ah-p)"/>
+          <rect x="470" y="140" width="250" height="52" rx="7" fill="none" stroke="var(--pine)" stroke-width="1.6"/>
+          <text x="595" y="160" text-anchor="middle" class="svg-pine-f" font-size="10.5" font-weight="600">F matches &amp; Airbnb#3 &isin; emittedTo</text>
+          <text x="595" y="178" text-anchor="middle" class="svg-pine-f" font-size="10.5">&rarr; LOOP_SUPPRESSED (no new block)</text>
+
+          <path d="M290 190 V246 H470" class="svg-crit" stroke-dasharray="5 4" marker-end="url(#l-ah-c)"/>
+          <rect x="470" y="222" width="270" height="52" rx="7" fill="none" stroke="var(--crit)" stroke-width="1.6" stroke-dasharray="5 4"/>
+          <text x="605" y="242" text-anchor="middle" class="svg-crit-f" font-size="10.5" font-weight="600">F matches but NOT in emittedTo</text>
+          <text x="605" y="260" text-anchor="middle" class="svg-crit-f" font-size="10.5">&rarr; real double-booking &rarr; CONFLICT</text>
+        </svg>
+      </div>
+      <figcaption><b>A block we emitted, re-imported by the other platform and handed back to us, is recognised by a normalized room+date fingerprint <em>plus</em> proof we emitted it there &mdash; and suppressed.</b> The same fingerprint with no emit record is a genuine double booking and becomes a conflict.</figcaption>
+    </figure>
+  </section>
+
+  <!-- 10 -->
+  <section id="conflict">
+    <div class="s-head"><span class="s-num">10</span><h2>Conflict-resolution strategy</h2></div>
+    <div class="prose">
+      <p>The priority order decides <em>which record labels a canonical day</em> and which shows as primary in the UI. It <strong>never</strong> decides which record to delete.</p>
+      <ol>
+        <li><strong>Confirmed reservation</strong> (guest booking, either platform)</li>
+        <li><strong>Manual block</strong> (operator)</li>
+        <li><strong>Imported blocked period</strong> (platform &ldquo;not available&rdquo; with no reservation)</li>
+        <li><strong>Unknown event</strong></li>
+      </ol>
+      <p>On any overlap between two records from different sources on the same room:</p>
+      <ul class="tight">
+        <li>Both <code>Reservation</code> rows are kept, untouched.</li>
+        <li>A <code>Conflict(OPEN)</code> row is created; a <code>CONFLICT_DETECTED</code> event and a notification fire.</li>
+        <li>The conflict screen shows both records with source, listing, UIDs, timestamps, the overlap window, and the sync history for each.</li>
+        <li><strong>Fail-safe (config <code>conflictWidensBlocks</code>, recommended on):</strong> while the conflict is <code>OPEN</code>, the disputed dates are forced <code>BLOCKED</code> on every other feed, so a conflict can never spawn a <em>third</em> booking. Conflicts widen the blocked set; they never narrow it.</li>
+        <li>Resolution is a human action (cancel a guest via the platform, then acknowledge/resolve here). No automatic cancellation, ever.</li>
+      </ul>
+      <div class="callout">Combined + individual listings covering the same underlying booking are <em>not</em> a conflict: they share a <code>sourceEventGroupId</code> (or are linked via fingerprint), so the overlap check skips them and canonical counts the block once.</div>
+    </div>
+  </section>
+
+  <!-- 11 -->
+  <section id="security">
+    <div class="s-head"><span class="s-num">11</span><h2>Security considerations</h2></div>
+    <div class="prose">
+      <dl class="defs">
+        <dt>feed URLs</dt><dd>AES-256-GCM at rest, key from <code>ENCRYPTION_KEY</code> (32 bytes, base64). Never serialised to the client &mdash; settings UI shows a masked hint and a write-only &ldquo;replace&rdquo; field. Never logged: a redaction layer strips URL-shaped and known-secret values before anything reaches <code>SyncEvent.data</code> or stdout.</dd>
+        <dt>outbound tokens</dt><dd>32 bytes CSPRNG, base64url (~43 chars), unguessable, per listing, rotatable (rotate &rArr; old URL <code>404</code>s). Rate-limited per token/IP to blunt enumeration and scraping.</dd>
+        <dt>SSRF</dt><dd>Outbound fetches: <code>http`/`https</code> only; resolve DNS and reject loopback / <code>10/8</code> / <code>172.16/12</code> / <code>192.168/16</code> / <code>169.254/16</code> / <code>::1</code> / <code>fc00::/7</code> / <code>fe80::/10</code> / cloud-metadata; connect to the resolved IP with the original Host; &le;3 redirects, re-checked each hop; total timeout; optional host allowlist (<code>*.airbnb.com</code>, <code>*.booking.com</code>) on by default.</dd>
+        <dt>dashboard auth</dt><dd>Session cookie via <code>iron-session</code>; single admin, argon2id hash; every <code>/app</code> and <code>/api</code> route except <code>/ical/*</code> and <code>/api/cron/*</code> requires a session; CSRF token on all mutations.</dd>
+        <dt>cron trigger</dt><dd><code>POST /api/cron/sync</code> gated by a <code>CRON_SECRET</code> bearer token, constant-time compared.</dd>
+        <dt>secrets</dt><dd>All via env: <code>DATABASE_URL</code>, <code>ENCRYPTION_KEY</code>, <code>CRON_SECRET</code>, <code>AUTH_SECRET</code>, <code>APP_URL</code>, <code>ADMIN_EMAIL</code>, <code>ADMIN_PASSWORD_HASH</code>. <code>.env.example</code> ships placeholders only; the 12 feed URLs live in the DB via the settings UI, not env.</dd>
+        <dt>transport</dt><dd>HTTPS terminated at a reverse proxy (Caddy) in production; HSTS.</dd>
+        <dt>input</dt><dd><code>zod</code> schema on every API boundary; URL syntax + scheme validation before a fetch is ever attempted.</dd>
+        <dt>supply chain</dt><dd>Minimal dependency set (&sect;12); lockfile committed; Dependabot/renovate later.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <!-- 12 -->
+  <section id="stack">
+    <div class="s-head"><span class="s-num">12</span><h2>Tech stack decision</h2></div>
+    <div class="prose">
+      <p>Your preferred stack is the right call for this. One deviation, justified below.</p>
+      <dl class="defs">
+        <dt>app</dt><dd><strong>Next.js (App Router) + TypeScript (strict) + Tailwind.</strong> One deployable serves the dashboard, the JSON API and the <code>.ics</code> endpoints. All domain logic sits in <code>src/domain/*</code> as framework-free modules, unit-testable without Next and portable if you outgrow it.</dd>
+        <dt>db</dt><dd><strong>PostgreSQL 16 + Prisma.</strong> Prisma Migrate for schema; <code>$queryRaw</code> where the canonical recompute wants set-based SQL.</dd>
+        <dt>iCal in</dt><dd><strong><code>node-ical</code></strong> &mdash; well-maintained, wraps <code>ical.js</code>, handles timezones and folding. Do not hand-roll a parser.</dd>
+        <dt>iCal out</dt><dd><strong><code>ical-generator</code></strong> &mdash; actively maintained, RFC 5545-clean output, TS types, streaming. A round-trip test (generate &rarr; re-parse) runs in CI.</dd>
+        <dt>scheduling</dt><dd><strong>A dedicated worker process</strong> (<code>src/worker/main.ts</code>, same repo, same Prisma client) running the loop on an interval, holding a <strong>Postgres advisory lock</strong> so passes never overlap. <em>This is the deviation from &ldquo;node-cron inside the web app&rdquo;</em> &mdash; because Next request handlers are the wrong place for always-on background work, and because a standalone worker whose units are <code>runFeedSync(listingId)</code>, <code>recomputeCanonical(roomIds)</code>, <code>regenerateFeeds(listingIds)</code> becomes drop-in queue jobs later with no restructuring. A <code>/api/cron/sync</code> endpoint stays available as an alternative trigger for host-managed cron.</dd>
+        <dt>queue (later)</dt><dd><strong>BullMQ + Redis</strong> when you want per-feed retry isolation, concurrency caps and job visibility. The worker&rsquo;s callable units map 1:1 to jobs.</dd>
+        <dt>auth</dt><dd><strong><code>iron-session</code></strong> + argon2id. Minimal; a single admin needs nothing heavier. Swappable for Auth.js if multi-user arrives.</dd>
+        <dt>validation</dt><dd><strong><code>zod</code></strong> everywhere at the edges.</dd>
+        <dt>tests</dt><dd><strong>Vitest</strong> (TS-native, fast) + <code>.ics</code> fixtures; Playwright optional for a login &rarr; add-listing &rarr; manual-sync smoke.</dd>
+        <dt>deploy</dt><dd><strong>Docker Compose</strong>: <code>web</code>, <code>worker</code>, <code>postgres</code>, <code>caddy</code>. Fits a small Hetzner/Fly VPS.</dd>
+      </dl>
+      <h4>Alternative considered &amp; rejected</h4>
+      <p>A separate Fastify API + standalone React SPA. Rejected: it doubles the surface area for a solo MVP with no upside here &mdash; the hard part is the room-mapping domain logic, which is framework-agnostic either way, and keeping it in <code>src/domain</code> already gives portability. Next App Router covers dashboard, API and feeds in one process.</p>
+    </div>
+  </section>
+
+  <!-- 13 -->
+  <section id="plan">
+    <div class="s-head"><span class="s-num">13</span><h2>Implementation plan &mdash; Phases 2&ndash;8</h2></div>
+
+    <div class="timeline">
+      <div class="phase" data-p="2">
+        <h3>Project setup</h3>
+        <p class="sub">skeleton, schema, auth, containers</p>
+        <ul>
+          <li>Next.js + TS strict + Tailwind + ESLint/Prettier. Folders: <code>src/domain</code> (framework-free), <code>src/app</code> (UI + routes), <code>src/worker</code>.</li>
+          <li>Prisma: write the full &sect;07 schema; first migration.</li>
+          <li>Seed script: 5 rooms, 12 <code>ListingMapping</code> rows with placeholder URLs + <code>ListingRoom</code> wiring (Lodge&rarr;1-5, Suite&rarr;2 rooms), <code>PropertyConfig</code>, admin user from env.</li>
+          <li><code>iron-session</code> auth + login page + route guard (exempt <code>/ical/*</code>, <code>/api/cron/*</code>).</li>
+          <li><code>.env.example</code> (placeholders only), <code>docker-compose.yml</code> (postgres + web + worker), multi-stage <code>Dockerfile</code>, <code>/healthz</code>.</li>
+          <li>CI: typecheck + lint + test.</li>
+        </ul>
+        <p class="exit"><b>Exit:</b> <code>npm install &amp;&amp; npm run dev</code> works; login works; DB migrated + seeded; <code>docker compose up</code> works.</p>
+      </div>
+
+      <div class="phase" data-p="3">
+        <h3>iCal ingestion</h3>
+        <p class="sub">fetch, parse, resolve, reconcile, log</p>
+        <ul>
+          <li>SSRF-safe <code>fetchIcal(url)</code>: DNS resolution + IP-range block + redirect re-check + timeouts + conditional headers. Unit test private-IP and redirect-to-private rejection.</li>
+          <li>Crypto helpers (AES-256-GCM) for URL at rest; redacting logger.</li>
+          <li>Parser adapter over <code>node-ical</code> &rarr; <code>SourceEvent</code>: tz normalization, all-day / <code>DTEND</code>-exclusive handling, status derivation, per-platform SUMMARY patterns.</li>
+          <li>Room resolution via <code>ListingRoom</code> + <code>sourceEventGroupId</code>.</li>
+          <li>Change detection NEW / MODIFIED / CANCELLED + truncated-feed guard.</li>
+          <li>Loop/echo check + <code>FeedFingerprint</code> writes.</li>
+          <li><code>FeedState</code> + exponential backoff; <code>SyncRun</code> / <code>SyncEvent</code> logging.</li>
+          <li>Worker loop with advisory lock; configurable interval; small concurrency pool. <code>POST /api/cron/sync</code> alt trigger.</li>
+          <li>Fixtures: Airbnb individual, Airbnb Entire Lodge, Airbnb 2BR Suite, Booking.com room, malformed, cancelled, all-day, <code>DTEND</code> edge.</li>
+        </ul>
+        <p class="exit"><b>Exit:</b> pointing the 12 feeds at fixtures yields correct <code>Reservation</code> rows incl. combined-listing fan-out; re-running is idempotent; vanished events become <code>CANCELLED</code>; tests green.</p>
+      </div>
+
+      <div class="phase" data-p="4">
+        <h3>Canonical availability &amp; conflicts</h3>
+        <p class="sub">the single source of truth</p>
+        <ul>
+          <li><code>recomputeCanonical(roomIds, window)</code> pure function; buffer/prep days; priority <code>reason</code>.</li>
+          <li><code>AvailabilityBlock</code> upsert/delete with date-diff events.</li>
+          <li>Conflict detection &rarr; <code>Conflict</code> rows; <code>conflictWidensBlocks</code> fail-safe.</li>
+          <li><code>GET /api/rooms/:id/availability</code>.</li>
+          <li>Tests: overlap same room from 2 sources &rarr; conflict + both preserved; manual block + reservation; buffer days; combined + individual for one booking &rarr; single canonical contribution.</li>
+        </ul>
+        <p class="exit"><b>Exit:</b> canonical state provably equals the union rule; conflicts surfaced, never silently resolved.</p>
+      </div>
+
+      <div class="phase" data-p="5">
+        <h3>Outbound feeds</h3>
+        <p class="sub">12 generated calendars behind tokens</p>
+        <ul>
+          <li><code>generateListingIcs(listingId)</code>: union across mapped rooms, coalesce ranges, deterministic UIDs, <code>ical-generator</code>, RFC-validated in tests.</li>
+          <li>Feed cache + ETag/version; regeneration triggered by canonical diff &rarr; affected listings only.</li>
+          <li><code>GET /ical/airbnb/:token.ics</code>, <code>GET /ical/booking/:token.ics</code>; unknown token &rarr; <code>404</code>; <code>no-cache</code>; per-token rate limit.</li>
+          <li>Update <code>FeedFingerprint.emittedToListingIds</code> on emit (completes the loop-prevention contract).</li>
+          <li>Tests: Lodge feed = union of 5 rooms; a Room-3 booking appears in #3, Lodge, Suite feeds; generated <code>.ics</code> re-parses cleanly; no DB internals in output; echo of an emitted block &rarr; <code>LOOP_SUPPRESSED</code>, no duplicate.</li>
+        </ul>
+        <p class="exit"><b>Exit:</b> round-trip source &rarr; canonical &rarr; our feed &rarr; re-ingest is stable &mdash; idempotent, no row growth.</p>
+      </div>
+
+      <div class="phase" data-p="6">
+        <h3>Dashboard</h3>
+        <p class="sub">operate and observe</p>
+        <ul>
+          <li><strong>Overview:</strong> per-room + per-listing cards &mdash; name, platform(s), per-feed connection status, last fetch / last success, last change, sync health (overall + per room), errors/warnings, next scheduled fetch, current latency estimate.</li>
+          <li><strong>Settings:</strong> rooms CRUD; listings CRUD with room-mapping multiselect; timezone, min-stay, buffer days; masked URL + replace field; token show / rotate.</li>
+          <li><strong>Calendar:</strong> month view, filter by room, source-coloured events (<span class="pill p-air">Airbnb</span> <span class="pill p-book">Booking.com</span> <span class="pill p-man">Manual</span>), combined-booking indicator (&ldquo;blocks rooms 1&ndash;5&rdquo;); event drawer with source, dates, UID, status, timestamps, sync history.</li>
+          <li><strong>Conflicts</strong> screen; <strong>Sync logs</strong> viewer (filter by run / listing / room / level); <strong>Raw iCal</strong> viewer per source feed (server-fetched; URL never exposed).</li>
+          <li><strong>Manual controls:</strong> Sync This Room Now / Sync All Now / Refresh / Block Dates / Unblock Dates.</li>
+          <li><strong>Notifications:</strong> in-app list + toast now; <code>Notifier</code> interface with <code>LogNotifier</code> impl, <code>TelegramNotifier</code> / <code>EmailNotifier</code> stubs for later. Triggers: sync failure, invalid feed, unreachable source, conflict, reservation added/cancelled, no successful sync for X min.</li>
+        </ul>
+        <p class="exit"><b>Exit:</b> every MVP dashboard item present; all mutations authed + <code>zod</code>-validated; copy never says &ldquo;real-time&rdquo;.</p>
+      </div>
+
+      <div class="phase" data-p="7">
+        <h3>Testing</h3>
+        <p class="sub">before the sync engine is called done</p>
+        <ul>
+          <li><strong>Unit:</strong> parse both platforms incl. combined-listing fixtures; timezone; all-day; <code>DTEND</code> edges; malformed; status derivation.</li>
+          <li><strong>Integration:</strong> NEW / CANCELLED / MODIFIED; duplicate UID; same booking via combined + individual; overlap &rarr; conflict; unreachable source + retry/backoff; truncated-feed guard; date-range shift &rarr; modify not duplicate.</li>
+          <li><strong>Feed:</strong> RFC validity; union correctness; round-trip stability; loop prevention.</li>
+          <li><strong>Security:</strong> private-IP / redirect-to-private rejection.</li>
+          <li><strong>E2E (optional):</strong> login &rarr; add listing &rarr; calendar &rarr; manual sync.</li>
+          <li>Coverage gate on <code>src/domain</code>.</li>
+        </ul>
+        <p class="exit"><b>Exit:</b> the brief&rsquo;s &sect;23 checklist fully covered; CI green.</p>
+      </div>
+
+      <div class="phase" data-p="8">
+        <h3>Deployment</h3>
+        <p class="sub">a fresh VPS to a working system</p>
+        <ul>
+          <li>Prod Docker Compose: <code>web</code>, <code>worker</code>, <code>postgres</code> (named volume), <code>caddy</code> (TLS); healthchecks; <code>restart: unless-stopped</code>.</li>
+          <li>Secret generation runbook (<code>ENCRYPTION_KEY</code>, <code>AUTH_SECRET</code>, <code>CRON_SECRET</code>); <code>prisma migrate deploy</code> on release.</li>
+          <li>Postgres backup cron (<code>pg_dump</code> &rarr; object storage); restore test.</li>
+          <li>Scheduler: always-on worker, or host cron hitting <code>/api/cron/sync</code> if the platform prefers it.</li>
+          <li>Observability: structured stdout logs; optional Sentry; uptime checks on <code>/healthz</code> and one <code>.ics</code> endpoint.</li>
+          <li>Ops runbook: rotate a token, replace a feed URL, respond to a conflict alert, force a resync.</li>
+        </ul>
+        <p class="exit"><b>Exit:</b> cold <code>docker compose up</code> on a clean VPS yields a working system; feeds reachable over HTTPS; a backup has been restored successfully once.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 14 -->
+  <section id="decisions">
+    <div class="s-head"><span class="s-num">14</span><h2>Decisions needed before Phase 2</h2></div>
+    <div class="prose">
+      <p class="callout"><b>Resolved 30 Aug 2026.</b> All ten are answered &mdash; see <a href="#locked">&sect;15</a> for the locked values and the revised 2-Bedroom Suite model they triggered.</p>
+      <ol>
+        <li><strong>Room mapping.</strong> The concrete table: which Airbnb Woodside&nbsp;#N ↔ which Booking.com room-type ↔ which physical room, and exactly which 2 rooms the &ldquo;2-Bedroom Family Suite&rdquo; covers.</li>
+        <li><strong>Timezone.</strong> Confirm <code>Asia/Tbilisi</code> (UTC+4, no DST).</li>
+        <li><strong>Buffer / prep days.</strong> Applied around confirmed reservations only, or imported blocks too? Same count each side? Default 0.</li>
+        <li><strong>Conflict fail-safe.</strong> Enable <code>conflictWidensBlocks</code> (block disputed dates everywhere while a conflict is open)? Recommended yes.</li>
+        <li><strong>UNKNOWN events.</strong> Treat as blocking (safe) or non-blocking (permissive)? Recommended blocking.</li>
+        <li><strong>Outbound event text.</strong> Generic <code>Not available</code> (recommended, no info leak) or descriptive?</li>
+        <li><strong>Truncated-feed guard.</strong> Suppress auto-cancel when incoming event count drops &gt; X% &mdash; pick X (default 50%), and warn-only vs hard-block.</li>
+        <li><strong>Hosting target</strong> (Hetzner / Fly / other) &mdash; decides always-on worker vs host cron.</li>
+        <li><strong>Min-stay.</strong> Confirm it&rsquo;s dashboard-only for MVP (iCal can&rsquo;t express it; Airbnb import ignores it anyway).</li>
+        <li><strong>Logins.</strong> Single admin, or a second account?</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- 15 -->
+  <section id="locked">
+    <div class="s-head"><span class="s-num">15</span><h2>Locked decisions &amp; the revised 2-Bedroom Suite model</h2></div>
+    <div class="prose">
+      <p>Addendum after review on 30 Aug 2026. Sections 01&ndash;14 stand as the analysis of record; this section carries the final values and the one structural change they required.</p>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <caption>The ten decisions &mdash; locked</caption>
+        <thead><tr><th>#</th><th>Decision</th><th>Locked value</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>Room mapping</td><td>Rooms 1&ndash;4 identical; Room 5 distinct (private bath + entrance). Woodside #N &harr; &ldquo;Upper Chalet &ndash; Room N&rdquo; for 1&ndash;4; Room 5 &harr; &ldquo;Woodside Ground Suite with Private Bathroom&rdquo;. Entire Lodge = all 5 (fixed). <strong>2BR Suite = flexible pool of {R1,R2,R3,R4}, 2 units per booking</strong> &mdash; see below.</td></tr>
+          <tr><td class="num">2</td><td>Timezone</td><td><code>Asia/Tbilisi</code>, UTC+4, no DST.</td></tr>
+          <tr><td class="num">3</td><td>Buffer / prep days</td><td><code>0</code> at launch; config exists, applies to confirmed reservations only if enabled later.</td></tr>
+          <tr><td class="num">4</td><td>Conflict fail-safe</td><td><code>conflictWidensBlocks = true</code>.</td></tr>
+          <tr><td class="num">5</td><td>UNKNOWN events</td><td><code>unknownStatusBlocks = true</code> (blocking).</td></tr>
+          <tr><td class="num">6</td><td>Outbound event text</td><td>Generic <code>Not available</code>. No provenance in the feed.</td></tr>
+          <tr><td class="num">7</td><td>Truncated-feed guard</td><td><code>truncatedFeedDropPct = 50</code>, warn-only &mdash; never auto-cancel on a suspected truncation.</td></tr>
+          <tr><td class="num">8</td><td>Hosting</td><td>Local Docker Compose for dev, worker as an always-on container. No host-specific assumptions; must lift to a VPS or Fly.io unchanged.</td></tr>
+          <tr><td class="num">9</td><td>Min-stay</td><td>Dashboard-only, informational. Not expressed in iCal.</td></tr>
+          <tr><td class="num">10</td><td>Logins</td><td>Single admin now; <code>AppUser</code> is a real table (not a hard-coded user) so a second account is additive.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="prose">
+      <h3>The 2-Bedroom Suite is a pool, not a fixed pair</h3>
+      <p>The Suite can occupy <em>any</em> 2 of Rooms 1&ndash;4 (never Room 5), decided operationally near check-in. So its rooms are resolved <strong>per reservation</strong>, not by a static <code>ListingRoom</code> mapping. One Suite booking still makes the Suite listing itself unavailable for those dates &mdash; the pool logic exists only to propagate the block to the right two physical rooms, and from there to Woodside #1&ndash;4, the Entire Lodge, and Booking.com Rooms 1&ndash;4.</p>
+
+      <h4>Allocation lifecycle</h4>
+      <dl class="defs">
+        <dt>on ingest (new)</dt><dd>Auto-assign the <strong>2 least-contended</strong> pool rooms for the date range: for each candidate, count active non-echo reservations overlapping the range (excluding this booking&rsquo;s own group); pick the lowest two; deterministic tie-break by <code>Room.sortOrder</code> then <code>id</code>. Record as <code>PROVISIONAL</code>, strategy <code>LEAST_CONTENDED</code>.</dd>
+        <dt>authoritative while provisional</dt><dd>A provisional allocation blocks its two rooms in canonical exactly like a confirmed one &mdash; it prevents real double-bookings before you touch it.</dd>
+        <dt>self-heal</dt><dd>When contention on a pool room changes, a <code>PROVISIONAL</code> allocation is re-evaluated and moved <strong>only if the new pair is strictly less contended</strong> (never on a tie) &mdash; so re-running sync with no feed change never reshuffles rooms. Capped at 3 moves per pass, then a <code>Conflict</code> is raised. Config: <code>poolAutoReallocateProvisional = true</code>.</dd>
+        <dt>manual override</dt><dd><code>POST /api/pooled-allocations/:id/assign {roomIds}</code> &mdash; must be a 2-room subset of the pool. Sets <code>CONFIRMED</code>, strategy <code>MANUAL</code>; canonical and every affected feed recompute immediately. <code>CONFIRMED</code> allocations are never auto-moved; later contention on them raises a <code>Conflict</code> for you to resolve.</dd>
+        <dt>cancelled</dt><dd>Child reservation rows &rarr; <code>CANCELLED</code>; allocation &rarr; <code>CANCELLED</code>; fingerprints cleared.</dd>
+      </dl>
+
+      <h4>Schema delta from &sect;07 (everything else is unchanged)</h4>
+      <ul class="tight">
+        <li><code>ListingMapping</code> gains <code>allocationMode: FIXED | POOL</code> (default <code>FIXED</code>) and <code>poolUnitsPerBooking: Int?</code> (2 for the Suite). <code>ListingRoom</code> rows for a <code>POOL</code> listing are the <em>candidate pool</em>; for <code>FIXED</code> they are the occupied rooms, as before.</li>
+        <li><strong>New table <code>PooledAllocation</code></strong>: <code>id</code>, <code>sourceListingId</code>, <code>sourceEventGroupId</code> (unique), <code>externalUid</code>, <code>startDate</code>, <code>endDate</code>, <code>requiredRoomCount</code>, <code>candidateRoomIds[]</code>, <code>allocatedRoomIds[]</code>, <code>status: PROVISIONAL|CONFIRMED|CANCELLED</code>, <code>strategy: LEAST_CONTENDED|MANUAL</code>, <code>allocatedAt</code>, <code>allocatedByUserId?</code>, <code>note?</code>. Indexes: <code>sourceListingId</code>, <code>status</code>, <code>(startDate,endDate)</code>.</li>
+        <li><code>Reservation</code> gains <code>pooledAllocationId: String?</code> and <code>allocationStatus: NOT_APPLICABLE | PROVISIONAL | CONFIRMED</code>. It is still one row per (source event &times; allocated room), still shares <code>sourceEventGroupId</code>, still carries <code>fingerprint</code>.</li>
+        <li><code>PropertyConfig</code> gains <code>poolAutoReallocateProvisional: Boolean = true</code> and <code>truncatedFeedDropPct: Int = 50</code>.</li>
+        <li>Enums added: <code>AllocationMode</code>, <code>AllocationStrategy</code>, <code>PooledAllocationStatus</code>, <code>ReservationAllocationStatus</code>. Plus a <code>Notification</code> table + <code>NotificationKind</code> enum backing the &sect;15-of-brief in-app notifications (kinds include <code>POOL_REALLOCATED</code>, <code>POOL_UNVERIFIED_ECHO</code>).</li>
+      </ul>
+      <p><strong>Canonical, Conflict, SyncRun/SyncEvent, FeedFingerprint, AvailabilityBlock and outbound generation are structurally unchanged</strong> &mdash; they consume <code>Reservation</code> rows, and pooled child rows look like any other. Two behavioural notes:</p>
+      <ul class="tight">
+        <li><strong>Outbound for a <code>POOL</code> listing:</strong> the Suite&rsquo;s own feed is blocked for any date its own active bookings cover (it is sold once) &mdash; not a capacity calc. Woodside #1&ndash;4, the Lodge and Booking Rooms 1&ndash;4 reflect the <em>allocated</em> rooms through canonical, so they stay consistent through every reallocation.</li>
+        <li><strong>Conflict ordering:</strong> a <code>PROVISIONAL</code> allocation tries to self-heal <em>before</em> a <code>Conflict</code> is declared; if no contention-free pair exists it blocks the least-bad pair and raises the <code>Conflict</code>.</li>
+      </ul>
+
+      <h4>&sect;09 loop rule &mdash; refined</h4>
+      <p>The pool case makes <em>same-platform</em> echoes routine (a Suite block emitted into the Airbnb Lodge and Woodside feeds, then re-exported by Airbnb). So the discriminator is no longer &ldquo;origin platform &ne; arriving platform.&rdquo; It is the emit ledger plus the event&rsquo;s own shape:</p>
+      <dl class="defs">
+        <dt>suppress</dt><dd><code>F</code> matches an active <code>FeedFingerprint</code>, <strong>and</strong> the arriving listing &isin; <code>emittedToListingIds</code>, <strong>and</strong> the event presents as a <em>block</em> (generic summary, no reservation URL, status <code>BLOCKED</code>/<code>UNKNOWN</code>) &rarr; <code>LOOP_SUPPRESSED</code>.</dd>
+        <dt>real booking</dt><dd><code>F</code> matches and listing &isin; <code>emittedToListingIds</code> <strong>but</strong> the event presents as a confirmed reservation (&ldquo;Reserved&rdquo; / reservation URL / status <code>CONFIRMED</code>) &rarr; insert &rarr; <code>Conflict</code>. This is a guest genuinely booking a room the Suite was holding.</dd>
+        <dt>independent</dt><dd><code>F</code> matches, listing &notin; <code>emittedToListingIds</code> &rarr; insert &rarr; <code>Conflict</code>.</dd>
+        <dt>ambiguous (Booking.com)</dt><dd>Booking.com&rsquo;s export does not cleanly distinguish a re-exported block from a native reservation. Suppress from canonical to avoid double-blocking, <strong>but</strong> raise a <code>WARN</code> notification (<code>POOL_UNVERIFIED_ECHO</code>): &ldquo;check the extranet for a separate reservation.&rdquo; Nothing is hidden.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <hr class="rule">
+  <div class="prose foot">
+    <p><strong>Status:</strong> architecture approved, &sect;14 decisions locked in &sect;15. Phase 2 (project setup) is underway &mdash; no application code is part of <em>this</em> document.</p>
+    <p>Sources for the platform behaviour cited above: Airbnb Help Center article&nbsp;99 (calendar sync); Booking.com developer &amp; partner documentation on the Connectivity APIs and Connectivity Partner Program; and corroborating operator/channel-manager documentation (Guesty, Hostfully, Smily/BookingSync, Rentals United, CalendarBridge). Refresh intervals from Airbnb are stated (&ldquo;every 3 hours&rdquo;); Booking.com publishes none and the 2&ndash;4 h figure is the consistent operator consensus, not a guarantee.</p>
+  </div>
+
+</div>
+</div>
+
+<script>
+  (function () {
+    var btn = document.getElementById('theme');
+    var root = document.documentElement;
+    var order = ['light', 'dark'];
+    function current() {
+      return root.getAttribute('data-theme') ||
+        (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    }
+    btn.addEventListener('click', function () {
+      var next = current() === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem('woodside-theme', next); } catch (e) {}
+    });
+    try {
+      var saved = localStorage.getItem('woodside-theme');
+      if (saved) root.setAttribute('data-theme', saved);
+    } catch (e) {}
+  })();
+</script>

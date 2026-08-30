@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.github
+docs
+*.md
+!README.md
+.env
+.env.*
+coverage
+.DS_Store
+cottage-woodside-sync-phase1-prompt.md

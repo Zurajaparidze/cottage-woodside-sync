@@ -1,0 +1,23 @@
+# `src/domain` — framework-free core
+
+Pure TypeScript. **No imports from `next`, `react`, or route/handler code.**
+Everything here is unit-testable with Vitest without a running server.
+
+| Phase | Module | Responsibility | Status |
+|---|---|---|---|
+| 3 | `src/lib/net/ssrf.ts` | URL + resolved-IP allow/deny, re-checked per redirect hop | ✅ |
+| 3 | `src/lib/net/fetchIcal.ts` | conditional GET, manual redirects, timeout | ✅ |
+| 3 | `ical/parse.ts` | `node-ical` adapter → `SourceEvent[]` (tz, DTEND-exclusive, status) | ✅ |
+| 3 | `ical/status.ts` | SUMMARY/STATUS → status; reservation-vs-block heuristic | ✅ |
+| 3 | `resolve/ids.ts` | `sourceEventGroupId`, `reservationFingerprint` | ✅ |
+| 3 | `resolve/pool.ts` | 2BR Suite least-contended allocation; `shouldReallocate` predicate | ✅ |
+| 3 | `reconcile/diff.ts` | NEW / MODIFIED / CANCELLED vs stored rows; truncated-feed guard | ✅ |
+| 3 | `ingest/runFeedSync.ts` | one feed end-to-end; fingerprint bookkeeping (echo suppression) | ✅ |
+| 3 | `ingest/runSyncPass.ts` | due-feed selection, advisory lock, concurrency, `SyncRun` | ✅ |
+| 4 | `canonical/compute.ts` | `(reservations, manualBlocks, cfg) → AvailabilityBlock[]` per room/day | ⬜ |
+| 4 | `resolve/pool.ts` self-heal | move PROVISIONAL allocations on strictly-lower contention | ⬜ (predicate ready) |
+| 4 | `conflict/detect.ts` | per-room overlap detection across sources | ⬜ |
+| 5 | `outbound/generate.ts` | canonical → RFC 5545 `.ics` per listing (union across mapped rooms) | ⬜ |
+| 5 | fingerprint `emittedToListingIds` | populated on emit — completes loop suppression | ⬜ |
+
+The web app (`src/app`) and worker (`src/worker`) are thin shells that call into here.

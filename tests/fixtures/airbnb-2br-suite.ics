@@ -1,0 +1,13 @@
+BEGIN:VCALENDAR
+PRODID:-//Airbnb Inc//Hosting Calendar 1.0.0//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+DTEND;VALUE=DATE:20260310
+DTSTART;VALUE=DATE:20260305
+UID:suite-res-4501@airbnb.com
+SUMMARY:Reserved
+STATUS:CONFIRMED
+DESCRIPTION:Reservation URL: https://www.airbnb.com/hosting/reservations/details/HMSUITE1\nPhone Number (Last 4 Digits): 9090
+END:VEVENT
+END:VCALENDAR

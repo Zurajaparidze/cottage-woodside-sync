@@ -1,0 +1,13 @@
+BEGIN:VCALENDAR
+PRODID:-//Airbnb Inc//Hosting Calendar 1.0.0//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+DTEND;VALUE=DATE:20260622
+DTSTART;VALUE=DATE:20260615
+UID:lodge-res-9001@airbnb.com
+SUMMARY:Reserved
+STATUS:CONFIRMED
+DESCRIPTION:Reservation URL: https://www.airbnb.com/hosting/reservations/details/HMLODGE1\nPhone Number (Last 4 Digits): 7788
+END:VEVENT
+END:VCALENDAR

@@ -1,0 +1,4 @@
+This is not an iCalendar document at all.
+Just some text that a misconfigured endpoint might return,
+for example an HTML error page or a login redirect body.
+&lt;html&gt;&lt;body&gt;404 Not Found&lt;/body&gt;&lt;/html&gt;
