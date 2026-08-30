@@ -14,9 +14,12 @@ Everything here is unit-testable with Vitest without a running server.
 | 3 | `reconcile/diff.ts` | NEW / MODIFIED / CANCELLED vs stored rows; truncated-feed guard | ✅ |
 | 3 | `ingest/runFeedSync.ts` | one feed end-to-end; fingerprint bookkeeping (echo suppression) | ✅ |
 | 3 | `ingest/runSyncPass.ts` | due-feed selection, advisory lock, concurrency, `SyncRun` | ✅ |
-| 4 | `canonical/compute.ts` | `(reservations, manualBlocks, cfg) → AvailabilityBlock[]` per room/day | ⬜ |
-| 4 | `resolve/pool.ts` self-heal | move PROVISIONAL allocations on strictly-lower contention | ⬜ (predicate ready) |
-| 4 | `conflict/detect.ts` | per-room overlap detection across sources | ⬜ |
+| 4 | `canonical/compute.ts` | fold reservations + manual blocks + open-conflict ranges → blocked days (priority reason, buffer days) | ✅ |
+| 4 | `canonical/finalize.ts` | orchestrates pool self-heal → conflict detection → `AvailabilityBlock` upsert/delete; standalone-callable | ✅ |
+| 4 | `canonical/ranges.ts` | coalesce blocked days into ranges (API response shape) | ✅ |
+| 4 | `conflict/detect.ts` | pure pairwise overlap detection across sources | ✅ |
+| 4 | `resolve/reallocate.ts` | move PROVISIONAL pool allocations on strictly-lower contention | ✅ |
+| 4 | `resolve/contention.ts` | roomId → overlapping-active-reservation count (shared by ingest + reallocate) | ✅ |
 | 5 | `outbound/generate.ts` | canonical → RFC 5545 `.ics` per listing (union across mapped rooms) | ⬜ |
 | 5 | fingerprint `emittedToListingIds` | populated on emit — completes loop suppression | ⬜ |
 

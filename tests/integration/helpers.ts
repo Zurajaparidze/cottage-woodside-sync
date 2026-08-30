@@ -25,6 +25,39 @@ export function okBody(body: string): FetchIcalResult {
   return { status: "ok", body, etag: null, lastModified: null, httpStatus: 200 };
 }
 
+/** YYYY-MM-DD, `days` from today (UTC in tests). */
+export function plusDays(days: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+const compact = (iso: string): string => iso.replace(/-/g, "");
+
+/** A one-VEVENT calendar. */
+export function icalWith(opts: {
+  uid: string;
+  start: string;
+  end: string;
+  summary?: string;
+  status?: string;
+  prodid?: string;
+}): string {
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    `PRODID:${opts.prodid ?? "-//Test//EN"}`,
+    "BEGIN:VEVENT",
+    `UID:${opts.uid}`,
+    `DTSTART;VALUE=DATE:${compact(opts.start)}`,
+    `DTEND;VALUE=DATE:${compact(opts.end)}`,
+    `SUMMARY:${opts.summary ?? "Reserved"}`,
+    ...(opts.status ? [`STATUS:${opts.status}`] : []),
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\n");
+}
+
 export async function resetDb(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE

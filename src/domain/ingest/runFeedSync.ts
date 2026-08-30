@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { DateTime } from "luxon";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { open as unsealUrl } from "@/lib/crypto";
 import { createNotification } from "@/lib/notify";
+import { toDbDate, isoFromDb } from "@/lib/dates";
 import { fetchIcal, type FetchIcalResult } from "@/lib/net/fetchIcal";
 import { parseIcal } from "@/domain/ical/parse";
 import type { SourceEvent } from "@/domain/ical/types";
 import { reservationFingerprint, sourceEventGroupId } from "@/domain/resolve/ids";
 import { allocateLeastContended } from "@/domain/resolve/pool";
+import { contentionByRoom } from "@/domain/resolve/contention";
 import { diffReservations, type ExistingRow, type IncomingRow } from "@/domain/reconcile/diff";
 
 const BACKOFF_BASE_S = 60;
@@ -28,13 +29,11 @@ export interface FeedSyncSummary {
   ok: boolean;
   listingId: string;
   changes: number;
+  /** physical rooms whose reservations changed this pass — input to finalizeCanonical */
+  dirtyRoomIds: string[];
   note?: string;
 }
 
-const toDbDate = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
-const isoFromDb = (d: Date): string =>
-  DateTime.fromJSDate(d, { zone: "utc" }).toISODate() ?? "1970-01-01";
-const overlaps = (aS: string, aE: string, bS: string, bE: string): boolean => aS < bE && bS < aE;
 const platformToSource = (p: "AIRBNB" | "BOOKING"): "AIRBNB" | "BOOKING" => p;
 
 interface ResolvedRow extends IncomingRow {
@@ -85,7 +84,7 @@ export async function runFeedSync(
     where: { id: listingId },
     include: { feedState: true, listingRooms: { include: { room: true } } },
   });
-  if (!listing) return { ok: false, listingId, changes: 0, note: "listing not found" };
+  if (!listing) return { ok: false, listingId, changes: 0, dirtyRoomIds: [], note: "listing not found" };
 
   const cfg = await prisma.propertyConfig.findFirst();
   const timezone = cfg?.timezone ?? "Asia/Tbilisi";
@@ -126,7 +125,7 @@ export async function runFeedSync(
     logEvent("ERROR", "FETCH_FAILED", "could not decrypt the stored feed URL");
     await bumpFailure("decrypt failed");
     await flush();
-    return { ok: false, listingId, changes: 0 };
+    return { ok: false, listingId, changes: 0, dirtyRoomIds: [] };
   }
 
   let result: FetchIcalResult;
@@ -146,7 +145,7 @@ export async function runFeedSync(
       listingId,
     }).catch(() => {});
     await flush();
-    return { ok: false, listingId, changes: 0 };
+    return { ok: false, listingId, changes: 0, dirtyRoomIds: [] };
   }
 
   if (result.status === "not-modified") {
@@ -164,7 +163,7 @@ export async function runFeedSync(
       lastError: null,
     });
     await flush();
-    return { ok: true, listingId, changes: 0 };
+    return { ok: true, listingId, changes: 0, dirtyRoomIds: [] };
   }
 
   const body = result.body ?? "";
@@ -185,7 +184,7 @@ export async function runFeedSync(
       lastError: null,
     });
     await flush();
-    return { ok: true, listingId, changes: 0 };
+    return { ok: true, listingId, changes: 0, dirtyRoomIds: [] };
   }
 
   // ---------------- parse ----------------
@@ -202,7 +201,7 @@ export async function runFeedSync(
       listingId,
     }).catch(() => {});
     await flush();
-    return { ok: false, listingId, changes: 0 };
+    return { ok: false, listingId, changes: 0, dirtyRoomIds: [] };
   }
   logEvent("INFO", "FETCH_SUCCESS", `fetched ${sourceEvents.length} event(s)`);
 
@@ -520,33 +519,16 @@ export async function runFeedSync(
     lastError: null,
   });
 
-  logEvent("INFO", "FEED_DONE", `${changes} change(s) applied`);
-  await flush();
-  return { ok: true, listingId, changes };
-}
+  const dirtyRoomIds = [
+    ...new Set([
+      ...diff.toCreate.map((r) => r.roomId),
+      ...diff.toUpdate.map((u) => u.row.roomId),
+      ...diff.toCancel.map((r) => r.roomId),
+      ...poolPlans.flatMap((p) => p.allocatedRoomIds),
+    ]),
+  ];
 
-/** roomId -> count of active, non-echo reservations from OTHER groups overlapping [start,end). */
-async function contentionByRoom(
-  prisma: PrismaClient,
-  args: { candidateRoomIds: string[]; startDate: string; endDate: string; excludeGroupId: string },
-): Promise<Map<string, number>> {
-  const rows = await prisma.reservation.findMany({
-    where: {
-      roomId: { in: args.candidateRoomIds },
-      isEchoSuppressed: false,
-      status: { in: ["CONFIRMED", "BLOCKED", "UNKNOWN"] },
-      sourceEventGroupId: { not: args.excludeGroupId },
-      startDate: { lt: toDbDate(args.endDate) },
-      endDate: { gt: toDbDate(args.startDate) },
-    },
-    select: { roomId: true, startDate: true, endDate: true },
-  });
-  const counts = new Map<string, number>();
-  for (const id of args.candidateRoomIds) counts.set(id, 0);
-  for (const r of rows) {
-    if (overlaps(isoFromDb(r.startDate), isoFromDb(r.endDate), args.startDate, args.endDate)) {
-      counts.set(r.roomId, (counts.get(r.roomId) ?? 0) + 1);
-    }
-  }
-  return counts;
+  logEvent("INFO", "FEED_DONE", `${changes} change(s); ${dirtyRoomIds.length} room(s) affected`);
+  await flush();
+  return { ok: true, listingId, changes, dirtyRoomIds };
 }

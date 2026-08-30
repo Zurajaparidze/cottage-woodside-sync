@@ -14,9 +14,9 @@ level of the physical room. Full rationale: **Phase 1 architecture brief** (`doc
 |---|---|---|
 | 1 | Research & architecture | ✅ done |
 | 2 | Project setup | ✅ done |
-| **3** | **iCal ingestion** | **✅ done — fetch, parse, resolve, reconcile, worker, cron** |
-| 4 | Canonical availability | ⬜ next |
-| 5 | Outbound feeds | ⬜ |
+| 3 | iCal ingestion | ✅ done — fetch, parse, resolve, reconcile, worker, cron |
+| **4** | **Canonical availability** | **✅ done — fold, buffers, priority, conflicts, pool self-heal, `GET /api/rooms/:id/availability`** |
+| 5 | Outbound feeds | ⬜ next |
 | 6 | Dashboard | ⬜ |
 | 7 | Testing | ⬜ |
 | 8 | Deployment | ⬜ |
@@ -57,8 +57,15 @@ whose `FeedState.nextFetchAt` is due: SSRF-guarded conditional fetch → `node-i
 parse → resolve each event to physical room(s) (fixed fan-out, or least-contended
 pool allocation for the 2BR Suite) → diff vs stored rows (NEW / MODIFIED /
 CANCELLED, with a truncated-feed guard) → write `Reservation` /
-`PooledAllocation` / `FeedFingerprint` rows and `SyncEvent` log lines. Canonical
-availability, conflict rows and outbound `.ics` come in Phases 4–5.
+`PooledAllocation` / `FeedFingerprint` rows and `SyncEvent` log lines.
+
+It then **finalises** every room touched in the pass: settle provisional pool
+allocations onto the least-contended rooms, detect cross-source overlaps (→
+`Conflict` rows, both reservations kept), and recompute `AvailabilityBlock` — one
+row per blocked room-day, `reason` by priority (confirmed reservation > manual >
+imported block > unknown), confirmed bookings widened by the configured buffer
+days. `GET /api/rooms/:id/availability?from=&to=` returns the coalesced blocked
+ranges. Outbound `.ics` generation is Phase 5.
 
 Trigger a pass by hand:
 

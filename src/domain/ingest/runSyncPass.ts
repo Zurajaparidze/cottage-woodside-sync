@@ -1,6 +1,7 @@
 import type { PrismaClient, SyncTrigger } from "@prisma/client";
 import { acquireSyncLock, releaseSyncLock } from "@/lib/pgLock";
 import { log } from "@/lib/log";
+import { finalizeCanonical } from "@/domain/canonical/finalize";
 import { runFeedSync } from "./runFeedSync";
 
 export interface SyncPassResult {
@@ -9,6 +10,7 @@ export interface SyncPassResult {
   feedsAttempted: number;
   feedsSucceeded: number;
   changesDetected: number;
+  conflictsDetected?: number;
   skippedReason?: string;
 }
 
@@ -78,7 +80,7 @@ export async function runSyncPass(
           listingId: l.id,
           err: err instanceof Error ? err.message : String(err),
         });
-        return { ok: false as const, listingId: l.id, changes: 0 };
+        return { ok: false as const, listingId: l.id, changes: 0, dirtyRoomIds: [] as string[] };
       }),
     );
 
@@ -87,16 +89,27 @@ export async function runSyncPass(
     const status =
       feedsSucceeded === listings.length ? "SUCCESS" : feedsSucceeded === 0 ? "FAILED" : "PARTIAL";
 
+    // Canonical availability + conflicts + provisional-pool self-heal, once for
+    // every room touched anywhere in this pass.
+    const dirtyRoomIds = [...new Set(summaries.flatMap((s) => s.dirtyRoomIds))];
+    const fin = dirtyRoomIds.length
+      ? await finalizeCanonical(prisma, dirtyRoomIds, { syncRunId: run.id })
+      : null;
+    const conflictsDetected = fin?.conflictsCreated ?? 0;
+
     await prisma.syncRun.update({
       where: { id: run.id },
-      data: { status, finishedAt: new Date(), feedsSucceeded, changesDetected },
+      data: { status, finishedAt: new Date(), feedsSucceeded, changesDetected, conflictsDetected },
     });
     await prisma.syncEvent.create({
       data: {
         syncRunId: run.id,
         level: status === "FAILED" ? "ERROR" : "INFO",
         type: "SYNC_COMPLETE",
-        message: `pass ${status}: ${feedsSucceeded}/${listings.length} feeds ok, ${changesDetected} change(s)`,
+        message:
+          `pass ${status}: ${feedsSucceeded}/${listings.length} feeds ok, ${changesDetected} change(s), ` +
+          `${dirtyRoomIds.length} room(s) recomputed, ${conflictsDetected} new conflict(s)` +
+          (fin?.poolReallocations ? `, ${fin.poolReallocations} pool reallocation(s)` : ""),
       },
     });
 
@@ -106,6 +119,7 @@ export async function runSyncPass(
       feedsAttempted: listings.length,
       feedsSucceeded,
       changesDetected,
+      conflictsDetected,
     };
   } finally {
     if (useLock) await releaseSyncLock(prisma).catch(() => {});
