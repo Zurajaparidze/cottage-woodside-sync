@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { open as unsealUrl } from "@/lib/crypto";
 import { createNotification } from "@/lib/notify";
+import { redactStr } from "@/lib/log";
 import { toDbDate, isoFromDb } from "@/lib/dates";
 import { fetchIcal, type FetchIcalResult } from "@/lib/net/fetchIcal";
 import { parseIcal } from "@/domain/ical/parse";
@@ -110,7 +111,7 @@ export async function runFeedSync(
       lastFetchAt: now,
       consecutiveFailures: failures,
       nextFetchAt: new Date(now.getTime() + delayS * 1000),
-      lastError: msg.slice(0, 500),
+      lastError: redactStr(msg).slice(0, 500),
     });
   };
 
@@ -137,12 +138,13 @@ export async function runFeedSync(
   }
 
   if (result.status === "error") {
-    logEvent("ERROR", "FETCH_FAILED", `fetch failed: ${result.error ?? "unknown"}`);
-    await bumpFailure(result.error ?? "fetch failed");
+    const safe = redactStr(result.error ?? "fetch failed");
+    logEvent("ERROR", "FETCH_FAILED", `fetch failed: ${safe}`);
+    await bumpFailure(safe);
     await createNotification(prisma, {
       kind: "SOURCE_UNREACHABLE",
       title: `${listing.listingName}: feed unreachable`,
-      body: result.error ?? "fetch failed",
+      body: safe,
       listingId,
     }).catch(() => {});
     await flush();
@@ -193,12 +195,13 @@ export async function runFeedSync(
   try {
     sourceEvents = parseIcal(body, { timezone, platform: listing.platform });
   } catch (err) {
-    logEvent("ERROR", "PARSE_ERROR", `parse failed: ${err instanceof Error ? err.message : String(err)}`);
+    const safe = redactStr(err instanceof Error ? err.message : String(err));
+    logEvent("ERROR", "PARSE_ERROR", `parse failed: ${safe}`);
     await bumpFailure("parse error");
     await createNotification(prisma, {
       kind: "INVALID_FEED",
       title: `${listing.listingName}: invalid feed`,
-      body: err instanceof Error ? err.message : String(err),
+      body: safe,
       listingId,
     }).catch(() => {});
     await flush();

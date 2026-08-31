@@ -17,9 +17,9 @@ level of the physical room. Full rationale: **Phase 1 architecture brief** (`doc
 | 3 | iCal ingestion | ✅ done — fetch, parse, resolve, reconcile, worker, cron |
 | 4 | Canonical availability | ✅ done — fold, buffers, priority, conflicts, pool self-heal |
 | 5 | Outbound feeds | ✅ done — per-listing `.ics`, `/ical/:platform/:token.ics`, echo suppression |
-| **6** | **Dashboard** | **✅ done — auth, overview, calendar, conflicts, logs, settings, manual controls** |
-| 7 | Testing | ⬜ next — round out the §23 checklist |
-| 8 | Deployment | ⬜ |
+| 6 | Dashboard | ✅ done — auth, overview, calendar, conflicts, logs, settings, manual controls |
+| **7** | **Testing** | **✅ done — 117 unit + integration tests, e2e smoke, `src/domain` coverage gate** |
+| 8 | Deployment | ⬜ next |
 
 ## Dashboard (Phase 6)
 
@@ -119,17 +119,38 @@ curl -X POST localhost:3000/api/cron/sync \
 # optional: {"listingIds":["<id>", ...]} to sync specific feeds
 ```
 
-### Running the integration tests
+### Tests
 
 ```bash
+# unit only — no infra
+npm test
+
+# unit + integration (needs a migrated throwaway DB)
 docker compose up -d postgres
 docker compose exec -T postgres createdb -U woodside woodside_test || true
-DATABASE_URL="postgresql://woodside:woodside@localhost:5432/woodside_test?schema=public" npx prisma migrate deploy
-TEST_DATABASE_URL="postgresql://woodside:woodside@localhost:5432/woodside_test?schema=public" npm run test:integration
+export TDB="postgresql://woodside:woodside@localhost:5432/woodside_test?schema=public"
+DATABASE_URL="$TDB" npx prisma migrate deploy
+TEST_DATABASE_URL="$TDB" npm test              # 117 tests
+TEST_DATABASE_URL="$TDB" npm run test:coverage # + the src/domain coverage gate (92% lines / 75% branches)
+
+# end-to-end smoke (login → add listing → calendar → manual sync)
+npx playwright install chromium   # one-time
+TEST_DATABASE_URL="$TDB" npm run test:e2e
 ```
 
-Without `TEST_DATABASE_URL`, `npm test` runs the unit suite and skips the
-integration file.
+Without `TEST_DATABASE_URL`, integration files skip themselves and the unit suite
+still passes. The e2e run resets + seeds `woodside_test` and boots `next dev` on
+port 3210 itself.
+
+**Covered** (brief §23): both platforms' iCal incl. CRLF / folding / escaped
+text / TZID datetimes / BOM / bare-date DTSTART; NEW / MODIFIED (date shift &
+status) / CANCELLED (by `STATUS` and by disappearance); duplicate UID; the same
+stay via a combined *and* an individual listing → one canonical block, no
+conflict; timezone, all-day and `DTEND` edges; unreachable + malformed feeds →
+notification + exponential backoff + clean recovery, with the URL redacted from
+the stored error; generated `.ics` RFC 5545 validity + round-trip; sync-loop
+prevention across combined listings and the Booking.com ambiguous case, with a
+genuine independent booking still raising a conflict.
 
 ### Full stack in Docker
 

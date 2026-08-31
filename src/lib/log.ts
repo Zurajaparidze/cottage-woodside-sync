@@ -18,6 +18,9 @@ export function redact(value: unknown): unknown {
   return value;
 }
 
+/** Redact URLs from a plain string (for values stored in the DB, not just logs). */
+export const redactStr = (s: string): string => (redact(s) as string) ?? "";
+
 export function log(level: LogLevel, msg: string, extra: Record<string, unknown> = {}): void {
   const line = JSON.stringify({
     ts: new Date().toISOString(),

@@ -20,9 +20,19 @@ export function boundFixtureFetch(result: FetchIcalResult) {
   return async (): Promise<FetchIcalResult> => result;
 }
 
+/** A fetchImpl that returns each result in turn (repeating the last one). */
+export function sequenceFetch(results: FetchIcalResult[]) {
+  let i = 0;
+  return async (): Promise<FetchIcalResult> => results[Math.min(i++, results.length - 1)]!;
+}
+
 /** Build an "ok" FetchIcalResult from raw iCal text. */
 export function okBody(body: string): FetchIcalResult {
   return { status: "ok", body, etag: null, lastModified: null, httpStatus: 200 };
+}
+
+export function errorResult(error: string): FetchIcalResult {
+  return { status: "error", error };
 }
 
 /** YYYY-MM-DD, `days` from today (UTC in tests). */

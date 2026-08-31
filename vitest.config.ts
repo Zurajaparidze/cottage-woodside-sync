@@ -16,5 +16,17 @@ export default defineConfig({
     // their TRUNCATE + seed in beforeEach don't race across workers. The unit
     // suite is small enough that this costs nothing.
     fileParallelism: false,
+    coverage: {
+      provider: "v8",
+      include: ["src/domain/**/*.ts"],
+      exclude: ["src/domain/**/*.test.ts"],
+      reporter: ["text", "html"],
+      thresholds: {
+        statements: 92,
+        branches: 75,
+        functions: 95,
+        lines: 92,
+      },
+    },
   },
 });

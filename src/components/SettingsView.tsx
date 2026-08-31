@@ -146,7 +146,7 @@ function ListingCard({ listing, rooms, onChanged }: { listing: Listing; rooms: R
         }
       />
       <div className="space-y-3 p-4">
-        <Field label="Mapped rooms" hint={listing.allocationMode === "POOL" ? "candidate pool for the flexible allocation" : undefined}>
+        <Field as="div" label="Mapped rooms" hint={listing.allocationMode === "POOL" ? "candidate pool for the flexible allocation" : undefined}>
           <div className="flex flex-wrap gap-1.5">
             {rooms.map((r) => {
               const on = roomIds.includes(r.id);
@@ -326,7 +326,7 @@ function AddListing({ rooms, onChanged }: { rooms: Room[]; onChanged: () => void
           />
         </Field>
       </div>
-      <Field label={form.allocationMode === "POOL" ? "Candidate pool rooms" : "Mapped rooms"}>
+      <Field as="div" label={form.allocationMode === "POOL" ? "Candidate pool rooms" : "Mapped rooms"}>
         <div className="flex flex-wrap gap-1.5">
           {rooms.map((r) => {
             const on = roomIds.includes(r.id);

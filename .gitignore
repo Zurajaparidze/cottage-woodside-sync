@@ -27,6 +27,9 @@ yarn-debug.log*
 yarn-error.log*
 .vitest
 coverage/
+test-results/
+playwright-report/
+blob-report/
 .idea/
 .vscode/*
 !.vscode/extensions.json

@@ -90,17 +90,22 @@ export function Field({
   label,
   hint,
   children,
+  as = "label",
 }: {
   label: ReactNode;
   hint?: ReactNode;
   children: ReactNode;
+  /** use "div" for groups of controls (e.g. chip pickers) — a <label> would
+   *  absorb every child button's text into its accessible name */
+  as?: "label" | "div";
 }) {
+  const Tag = as;
   return (
-    <label className="block">
+    <Tag className="block">
       <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-ink-muted">{label}</span>
       {children}
       {hint ? <span className="mt-1 block text-xs text-ink-muted">{hint}</span> : null}
-    </label>
+    </Tag>
   );
 }
 
