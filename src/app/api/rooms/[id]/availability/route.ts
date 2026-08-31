@@ -2,13 +2,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isoFromDb, shiftIso, toDbDate, todayIso } from "@/lib/dates";
 import { coalesceBlockedDays } from "@/domain/canonical/ranges";
+import { requireApiUser, isAuthFailure } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-// TODO(phase-6): require an authenticated session.
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const auth = await requireApiUser();
+  if (isAuthFailure(auth)) return auth;
   const { id } = await ctx.params;
 
   const room = await prisma.room.findUnique({

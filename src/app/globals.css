@@ -3,9 +3,44 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  --snow: #f3f6f6;
+  --paper: #ffffff;
+  --line: #dbe3e0;
+}
+
+html,
+body {
+  height: 100%;
 }
 
 body {
-  @apply bg-white text-ink antialiased;
+  @apply bg-[color:var(--snow)] text-ink antialiased;
+  font-family:
+    "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: "Bricolage Grotesque", "Hanken Grotesk", sans-serif;
+  text-wrap: balance;
+}
+
+.font-mono,
+code,
+kbd,
+pre {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:focus-visible {
+  outline: 2px solid #2f8368;
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
 }

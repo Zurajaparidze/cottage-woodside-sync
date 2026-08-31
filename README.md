@@ -16,10 +16,33 @@ level of the physical room. Full rationale: **Phase 1 architecture brief** (`doc
 | 2 | Project setup | ✅ done |
 | 3 | iCal ingestion | ✅ done — fetch, parse, resolve, reconcile, worker, cron |
 | 4 | Canonical availability | ✅ done — fold, buffers, priority, conflicts, pool self-heal |
-| **5** | **Outbound feeds** | **✅ done — per-listing `.ics`, `/ical/:platform/:token.ics`, echo suppression** |
-| 6 | Dashboard | ⬜ next |
-| 7 | Testing | ⬜ |
+| 5 | Outbound feeds | ✅ done — per-listing `.ics`, `/ical/:platform/:token.ics`, echo suppression |
+| **6** | **Dashboard** | **✅ done — auth, overview, calendar, conflicts, logs, settings, manual controls** |
+| 7 | Testing | ⬜ next — round out the §23 checklist |
 | 8 | Deployment | ⬜ |
+
+## Dashboard (Phase 6)
+
+Sign in at `/login` with the seeded admin (`ADMIN_EMAIL` / your `hash-password`
+output). Everything under `/` and every `/api/*` route except `/ical/*`,
+`/api/cron/*`, `/api/health` and the login endpoint requires an `iron-session`
+cookie; passwords are argon2id.
+
+- **Overview** — per-room and per-listing status, roll-up sync health, last-sync
+  summary, next scheduled fetch, and an honest "estimated propagation window"
+  (the platform import cycle, not a promise). "Sync all now" and per-feed "Sync
+  now" buttons.
+- **Calendar** — month grid filtered by room, events coloured by source, a
+  "blocks rooms 1–5" note for combined bookings, and an event drawer (source,
+  dates, UID, status, timestamps) with the **reassign-rooms** control for a 2BR
+  Suite booking.
+- **Conflicts** — open overlaps with both reservations shown; acknowledge /
+  resolve (resolving re-runs canonical so `conflictWidensBlocks` releases).
+- **Sync log** — runs + filterable, paginated events.
+- **Settings** — rooms and listings CRUD with room-mapping, masked import URLs
+  (replace-only, never shown in full), outbound feed URL with copy + token
+  rotate, a **raw source-feed viewer** (server-fetched; URL never exposed), and
+  the full `PropertyConfig` form.
 
 ## Prerequisites
 
