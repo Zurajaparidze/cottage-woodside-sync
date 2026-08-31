@@ -18,8 +18,8 @@ level of the physical room. Full rationale: **Phase 1 architecture brief** (`doc
 | 4 | Canonical availability | ✅ done — fold, buffers, priority, conflicts, pool self-heal |
 | 5 | Outbound feeds | ✅ done — per-listing `.ics`, `/ical/:platform/:token.ics`, echo suppression |
 | 6 | Dashboard | ✅ done — auth, overview, calendar, conflicts, logs, settings, manual controls |
-| **7** | **Testing** | **✅ done — 117 unit + integration tests, e2e smoke, `src/domain` coverage gate** |
-| 8 | Deployment | ⬜ next |
+| 7 | Testing | ✅ done — 117 unit + integration tests, e2e smoke, `src/domain` coverage gate |
+| **8** | **Deployment** | **✅ done — prod Compose (web + worker + postgres + Caddy), backups, runbook** |
 
 ## Dashboard (Phase 6)
 
@@ -152,22 +152,41 @@ the stored error; generated `.ics` RFC 5545 validity + round-trip; sync-loop
 prevention across combined listings and the Booking.com ambiguous case, with a
 genuine independent booking still raising a conflict.
 
-### Full stack in Docker
+### Full stack in Docker (local)
 
 ```bash
 docker compose up --build    # postgres + web (migrates on boot) + worker
+```
+
+## Production
+
+The production stack lives in **[`deploy/`](./deploy/)** — a Compose file with
+postgres (private), a one-shot `prisma migrate deploy`, `web`, the `worker`, and
+Caddy for automatic TLS; plus `pg_dump` backup + non-destructive restore-check
+scripts and a `/healthz` uptime check.
+
+- **[deploy/DEPLOY.md](./deploy/DEPLOY.md)** — first deploy, secret generation,
+  upgrades, the always-on-worker vs host-cron choice, backups, monitoring.
+- **[deploy/RUNBOOK.md](./deploy/RUNBOOK.md)** — rotate a feed token, replace a
+  source URL, respond to a conflict, force a resync, restore from backup.
+
+```bash
+cd deploy && cp .env.prod.example .env.prod && $EDITOR .env.prod
+docker compose -f compose.prod.yml --env-file .env.prod up -d --build
 ```
 
 ## Layout
 
 ```
 src/
-  app/        Next.js App Router — dashboard (Phase 6) + API routes + /ical feeds (Phase 5)
-  domain/     framework-free core: fetch, parse, resolve, canonical, conflict, outbound
-  worker/     standalone sync loop (own process; advisory-locked in Phase 3)
-  lib/        env validation, Prisma client, AES-256-GCM url sealing
-prisma/       schema + seed
+  app/        Next.js App Router — dashboard + API routes + /ical feeds + /healthz
+  domain/     framework-free core: fetch, parse, resolve, canonical, conflict, outbound, overview
+  worker/     standalone sync loop (own process; SyncLock-guarded)
+  lib/        env validation, Prisma client, AES-256-GCM url sealing, session, rate limit
+prisma/       schema + migrations + seed
 scripts/      hash-password, gen-secrets
+deploy/       production Compose, Caddyfile, backup + monitoring scripts, DEPLOY.md, RUNBOOK.md
+tests/        unit · integration (Postgres) · e2e (Playwright)
 ```
 
 ## Key commands

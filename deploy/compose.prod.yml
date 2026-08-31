@@ -1,0 +1,94 @@
+# Production stack. Run every command from the deploy/ directory:
+#
+#   cd deploy
+#   docker compose -f compose.prod.yml up -d --build
+#
+# Services: postgres (private) · migrate (one-shot) · web · worker · caddy (TLS).
+#
+# All configuration comes from ./.env.prod via `env_file` — the compose file
+# itself has no ${...} interpolation, so values containing "$" (e.g. the argon2
+# admin hash) are safe and `docker compose` prints no interpolation warnings.
+# The project name is distinct from the local dev stack so their volumes never
+# collide.
+
+name: woodside-sync-prod
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: Dockerfile
+  env_file: [.env.prod]
+  environment:
+    NODE_ENV: production
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: [.env.prod] # POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # deliberately NOT published to the host — reachable only on the compose network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: npx prisma migrate deploy
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    command: npm run start
+    expose: ["3000"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    <<: *app
+    command: npm run worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    env_file: [.env.prod] # SITE_ADDRESS, read by {$SITE_ADDRESS} in the Caddyfile
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

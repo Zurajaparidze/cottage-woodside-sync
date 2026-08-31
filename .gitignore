@@ -18,6 +18,9 @@ next-env.d.ts
 .env
 .env.local
 .env.*.local
+.env.prod
+deploy/.env.prod
+deploy/backups/
 
 # misc
 .DS_Store
