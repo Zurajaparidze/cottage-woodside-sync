@@ -165,8 +165,10 @@ postgres (private), a one-shot `prisma migrate deploy`, `web`, the `worker`, and
 Caddy for automatic TLS; plus `pg_dump` backup + non-destructive restore-check
 scripts and a `/healthz` uptime check.
 
-- **[deploy/DEPLOY.md](./deploy/DEPLOY.md)** — first deploy, secret generation,
-  upgrades, the always-on-worker vs host-cron choice, backups, monitoring.
+- **[deploy/DEPLOY.md](./deploy/DEPLOY.md)** — self-hosted (Docker Compose): first
+  deploy, secret generation, upgrades, worker-vs-cron, backups, monitoring.
+- **[deploy/FLY.md](./deploy/FLY.md)** — deploying to Fly.io (`fly.toml` at the
+  repo root; two process groups, `release_command` migrations, Fly Postgres).
 - **[deploy/RUNBOOK.md](./deploy/RUNBOOK.md)** — rotate a feed token, replace a
   source URL, respond to a conflict, force a resync, restore from backup.
 
