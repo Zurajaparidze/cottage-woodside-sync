@@ -96,10 +96,18 @@ export async function runSyncPass(
       ? await finalizeCanonical(prisma, dirtyRoomIds, { syncRunId: run.id })
       : null;
     const conflictsDetected = fin?.conflictsCreated ?? 0;
+    const feedsRegenerated = fin?.feedsRegenerated ?? 0;
 
     await prisma.syncRun.update({
       where: { id: run.id },
-      data: { status, finishedAt: new Date(), feedsSucceeded, changesDetected, conflictsDetected },
+      data: {
+        status,
+        finishedAt: new Date(),
+        feedsSucceeded,
+        changesDetected,
+        conflictsDetected,
+        feedsRegenerated,
+      },
     });
     await prisma.syncEvent.create({
       data: {
@@ -108,7 +116,8 @@ export async function runSyncPass(
         type: "SYNC_COMPLETE",
         message:
           `pass ${status}: ${feedsSucceeded}/${listings.length} feeds ok, ${changesDetected} change(s), ` +
-          `${dirtyRoomIds.length} room(s) recomputed, ${conflictsDetected} new conflict(s)` +
+          `${dirtyRoomIds.length} room(s) recomputed, ${conflictsDetected} new conflict(s), ` +
+          `${feedsRegenerated} feed(s) rebuilt` +
           (fin?.poolReallocations ? `, ${fin.poolReallocations} pool reallocation(s)` : ""),
       },
     });

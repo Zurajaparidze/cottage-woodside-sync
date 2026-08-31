@@ -9,6 +9,7 @@ import type { SourceEvent } from "@/domain/ical/types";
 import { reservationFingerprint, sourceEventGroupId } from "@/domain/resolve/ids";
 import { allocateLeastContended } from "@/domain/resolve/pool";
 import { contentionByRoom } from "@/domain/resolve/contention";
+import type { FeedRange } from "@/domain/outbound/generate";
 import { diffReservations, type ExistingRow, type IncomingRow } from "@/domain/reconcile/diff";
 
 const BACKOFF_BASE_S = 60;
@@ -205,6 +206,51 @@ export async function runFeedSync(
   }
   logEvent("INFO", "FETCH_SUCCESS", `fetched ${sourceEvents.length} event(s)`);
 
+  // ---------------- suppress our own echo ----------------
+  // An event is the other platform handing our own block back when its UID is in
+  // our namespace, or it is block-shaped and its dates exactly match a range we
+  // emitted into THIS listing's outbound feed. Such events are removed before
+  // resolution (never become reservations / pool allocations) and their ranges +
+  // UIDs are protected so their absence isn't read as a cancellation.
+  const allEventCount = new Set(sourceEvents.map((e) => e.uid)).size;
+  const ownFeed = await prisma.generatedFeed.findUnique({
+    where: { listingId },
+    select: { ranges: true },
+  });
+  const emittedKeys = new Set(
+    ((ownFeed?.ranges as FeedRange[] | null) ?? []).map((r) => `${r.start}|${r.end}`),
+  );
+  const ownUidPrefix = `woodside-${listingId}-`;
+  const protectUids = new Set<string>();
+  const protectRanges = new Set<string>();
+  {
+    const kept: SourceEvent[] = [];
+    let suppressed = 0;
+    for (const ev of sourceEvents) {
+      const blockShape =
+        ev.status === "BLOCKED" || ev.status === "UNKNOWN" || !ev.looksLikeReservation;
+      const rangeKey = `${ev.startDate}|${ev.endDate}`;
+      const isEcho =
+        ev.status !== "CANCELLED" &&
+        (ev.uid.startsWith(ownUidPrefix) || (blockShape && emittedKeys.has(rangeKey)));
+      if (isEcho) {
+        suppressed += 1;
+        protectUids.add(ev.uid);
+        protectRanges.add(rangeKey);
+        continue;
+      }
+      kept.push(ev);
+    }
+    if (suppressed) {
+      logEvent(
+        "INFO",
+        "LOOP_SUPPRESSED",
+        `ignored ${suppressed} re-imported block(s) matching this listing's own emitted feed`,
+      );
+      sourceEvents = kept;
+    }
+  }
+
   // ---------------- resolve to rooms ----------------
   const poolRooms = [...listing.listingRooms].sort(
     (a, b) => a.room.sortOrder - b.room.sortOrder || (a.roomId < b.roomId ? -1 : 1),
@@ -306,13 +352,16 @@ export async function runFeedSync(
     isEchoSuppressed: r.isEchoSuppressed,
   }));
 
-  const distinctIncomingEventCount = new Set(sourceEvents.map((e) => e.uid)).size;
+  // Count the whole feed (incl. suppressed echoes) so re-importing our own feed
+  // never looks like a truncation.
+  const distinctIncomingEventCount = allEventCount;
   const diff = diffReservations({
     incoming: resolved,
     existing,
     previousEventCount: fs?.lastEventCount ?? null,
     distinctIncomingEventCount,
     truncatedDropPct,
+    protect: { uids: protectUids, ranges: protectRanges },
   });
 
   if (diff.truncated) {

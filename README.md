@@ -15,9 +15,9 @@ level of the physical room. Full rationale: **Phase 1 architecture brief** (`doc
 | 1 | Research & architecture | ✅ done |
 | 2 | Project setup | ✅ done |
 | 3 | iCal ingestion | ✅ done — fetch, parse, resolve, reconcile, worker, cron |
-| **4** | **Canonical availability** | **✅ done — fold, buffers, priority, conflicts, pool self-heal, `GET /api/rooms/:id/availability`** |
-| 5 | Outbound feeds | ⬜ next |
-| 6 | Dashboard | ⬜ |
+| 4 | Canonical availability | ✅ done — fold, buffers, priority, conflicts, pool self-heal |
+| **5** | **Outbound feeds** | **✅ done — per-listing `.ics`, `/ical/:platform/:token.ics`, echo suppression** |
+| 6 | Dashboard | ⬜ next |
 | 7 | Testing | ⬜ |
 | 8 | Deployment | ⬜ |
 
@@ -60,12 +60,33 @@ CANCELLED, with a truncated-feed guard) → write `Reservation` /
 `PooledAllocation` / `FeedFingerprint` rows and `SyncEvent` log lines.
 
 It then **finalises** every room touched in the pass: settle provisional pool
-allocations onto the least-contended rooms, detect cross-source overlaps (→
-`Conflict` rows, both reservations kept), and recompute `AvailabilityBlock` — one
-row per blocked room-day, `reason` by priority (confirmed reservation > manual >
+allocations onto the least-contended rooms, detect guest-vs-guest overlaps (→
+`Conflict` rows, both reservations kept), recompute `AvailabilityBlock` — one row
+per blocked room-day, `reason` by priority (confirmed reservation > manual >
 imported block > unknown), confirmed bookings widened by the configured buffer
-days. `GET /api/rooms/:id/availability?from=&to=` returns the coalesced blocked
-ranges. Outbound `.ics` generation is Phase 5.
+days — and **regenerate the outbound `.ics`** for every listing covering a
+changed room. `GET /api/rooms/:id/availability?from=&to=` returns coalesced
+blocked ranges.
+
+### Outbound feeds (Phase 5)
+
+Each listing's feed is the union of its mapped rooms' blocked days (a POOL listing
+= its own bookings), coalesced into `VEVENT`s with a generic `SUMMARY:Not
+available` (no room / listing / platform / reservation identifiers) and a fixed
+`DTSTAMP` so the bytes are stable for unchanged availability. Served at
+
+```
+GET /ical/airbnb/<outboundToken>.ics
+GET /ical/booking/<outboundToken>.ics
+```
+
+with `Content-Type: text/calendar`, `Cache-Control: no-cache, must-revalidate`,
+`ETag` + `If-None-Match` → `304`, a per-token rate limit, and `404` for an
+unknown token or platform mismatch. When we emit a block, every listing that
+covers those rooms is recorded in `FeedFingerprint.emittedToListingIds`; on
+re-ingest, an event with our UID namespace or a block-shaped event whose dates
+match a range we emitted for that listing is dropped before it can become a
+reservation (and its dates are protected from being read as a cancellation).
 
 Trigger a pass by hand:
 

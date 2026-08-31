@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { isoFromDb, shiftIso, toDbDate, todayIso } from "@/lib/dates";
 import { findOverlaps } from "@/domain/conflict/detect";
 import { reallocateProvisionalPools } from "@/domain/resolve/reallocate";
+import { regenerateListingFeed } from "@/domain/outbound/regenerate";
 import { computeRoomCanonical, type CanonConfig } from "./compute";
 
 const HORIZON_DAYS = 24 * 31; // ~24 months
@@ -33,6 +34,7 @@ export interface FinalizeResult {
   conflictsCreated: number;
   canonicalRoomsChanged: number;
   poolReallocations: number;
+  feedsRegenerated: number;
 }
 
 /**
@@ -49,7 +51,13 @@ export async function finalizeCanonical(
   const cfg = await loadConfig(prisma);
   const dirty = new Set(initialRoomIds.filter(Boolean));
   if (dirty.size === 0) {
-    return { roomsProcessed: 0, conflictsCreated: 0, canonicalRoomsChanged: 0, poolReallocations: 0 };
+    return {
+      roomsProcessed: 0,
+      conflictsCreated: 0,
+      canonicalRoomsChanged: 0,
+      poolReallocations: 0,
+      feedsRegenerated: 0,
+    };
   }
 
   let poolReallocations = 0;
@@ -67,12 +75,35 @@ export async function finalizeCanonical(
     if (await recomputeRoom(prisma, roomId, cfg, syncRunId)) canonicalRoomsChanged += 1;
   }
 
+  // Regenerate every outbound feed that covers a room we touched.
+  const affectedListingIds = await listingsCovering(prisma, [...dirty]);
+  let feedsRegenerated = 0;
+  for (const listingId of affectedListingIds) {
+    try {
+      await regenerateListingFeed(prisma, listingId, syncRunId);
+      feedsRegenerated += 1;
+    } catch {
+      // a single feed failing to regenerate must not abort the pass
+    }
+  }
+
   return {
     roomsProcessed: dirty.size,
     conflictsCreated,
     canonicalRoomsChanged,
     poolReallocations,
+    feedsRegenerated,
   };
+}
+
+/** Every listing whose mapped rooms (FIXED) or candidate pool (POOL) include a dirty room. */
+async function listingsCovering(prisma: PrismaClient, roomIds: string[]): Promise<string[]> {
+  if (roomIds.length === 0) return [];
+  const links = await prisma.listingRoom.findMany({
+    where: { roomId: { in: roomIds } },
+    select: { listingId: true },
+  });
+  return [...new Set(links.map((l) => l.listingId))];
 }
 
 async function detectConflicts(
@@ -82,12 +113,14 @@ async function detectConflicts(
 ): Promise<number> {
   let created = 0;
   for (const roomId of roomIds) {
+    // Only a guest booking against another guest booking is a double-booking.
+    // Two "not available" blocks overlapping is normal cross-calendar sync.
     const rows = await prisma.reservation.findMany({
       where: {
         roomId,
         isEchoSuppressed: false,
         cancelledAt: null,
-        status: { in: ["CONFIRMED", "BLOCKED", "UNKNOWN"] },
+        status: "CONFIRMED",
       },
       select: { id: true, sourceEventGroupId: true, startDate: true, endDate: true },
     });

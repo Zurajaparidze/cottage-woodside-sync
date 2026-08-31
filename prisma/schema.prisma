@@ -169,6 +169,7 @@ model ListingMapping {
 
   listingRooms       ListingRoom[]
   feedState          FeedState?
+  generatedFeed      GeneratedFeed?
   reservations       Reservation[]
   pooledAllocations  PooledAllocation[]
 
@@ -294,6 +295,18 @@ model AvailabilityBlock {
 
   @@unique([roomId, date])
   @@index([date])
+}
+
+/// The current outbound .ics for one listing, regenerated whenever canonical
+/// availability for any room it covers changes. Served as-is by /ical/*.
+model GeneratedFeed {
+  listingId   String         @id
+  listing     ListingMapping @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  body        String
+  ranges      Json // [{ start, end }] blocked ranges, end exclusive
+  etag        String
+  generatedAt DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
 }
 
 /// Provenance ledger for loop / echo suppression (Phase 1 brief section 09 + 15).

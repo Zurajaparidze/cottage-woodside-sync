@@ -20,7 +20,9 @@ Everything here is unit-testable with Vitest without a running server.
 | 4 | `conflict/detect.ts` | pure pairwise overlap detection across sources | ✅ |
 | 4 | `resolve/reallocate.ts` | move PROVISIONAL pool allocations on strictly-lower contention | ✅ |
 | 4 | `resolve/contention.ts` | roomId → overlapping-active-reservation count (shared by ingest + reallocate) | ✅ |
-| 5 | `outbound/generate.ts` | canonical → RFC 5545 `.ics` per listing (union across mapped rooms) | ⬜ |
-| 5 | fingerprint `emittedToListingIds` | populated on emit — completes loop suppression | ⬜ |
+| 5 | `outbound/generate.ts` | canonical → RFC 5545 `.ics` per listing; `coalesceDates`; generic + deterministic | ✅ |
+| 5 | `outbound/regenerate.ts` | persist `GeneratedFeed`; sync `FeedFingerprint.emittedToListingIds` | ✅ |
+| 5 | `reconcile/diff.ts` `protect` | suppressed-echo UIDs/ranges are never read as cancellations | ✅ |
+| 5 | `runFeedSync` echo pre-filter | drop our-namespace / emitted-range block events before resolution | ✅ |
 
 The web app (`src/app`) and worker (`src/worker`) are thin shells that call into here.
