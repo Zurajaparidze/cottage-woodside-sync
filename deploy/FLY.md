@@ -1,10 +1,16 @@
 # Deploying to Fly.io
 
-One Fly app, two process groups from the same image:
+One Fly app, one process group from the same image:
 
 - **web** — `next start`, the dashboard + API + `/ical/*` feeds, behind the Fly
-  HTTPS proxy on `/healthz`.
-- **worker** — the always-on sync loop.
+  HTTPS proxy on `/healthz`. Auto-stops when idle, auto-starts on the next
+  request.
+
+There is **no always-on worker machine**. Sync passes are triggered by an
+external scheduler that calls `POST /api/cron/sync` (bearer `CRON_SECRET`)
+every 15–30 minutes — see [Scheduling sync passes](#scheduling-sync-passes).
+Airbnb / Booking.com only re-poll imported calendars every 2–4 hours, so a
+15–30 min cadence loses nothing.
 
 Migrations run once per deploy via `fly.toml` → `[deploy].release_command =
 "npx prisma migrate deploy"`. No Caddy — the Fly proxy terminates TLS.
@@ -81,7 +87,13 @@ fly deploy
 ```
 
 Builds the image, runs `npx prisma migrate deploy` in a temporary machine, then
-starts one `web` and one `worker` machine. First build is slow (~3–5 min).
+starts one `web` machine. First build is slow (~3–5 min).
+
+> **Migrating from the old two-machine layout:** if a `worker` process group is
+> still deployed, remove it before/after this deploy:
+> `fly machine list --app cottage-woodside-sync` then
+> `fly machine destroy <worker-machine-id> --force`. `fly deploy` will not
+> delete a process group that machines still reference.
 
 ### 6. Seed the admin + room/listing skeleton (once)
 
@@ -95,17 +107,65 @@ placeholder iCal URLs.
 ### 7. Verify
 
 ```bash
-fly status --app cottage-woodside-sync          # web + worker machines running
-curl -fsS https://cottage-woodside-sync.fly.dev/healthz    # -> ok
-fly logs --app cottage-woodside-sync            # look for "worker starting"
+fly status --app cottage-woodside-sync          # one web machine (started or stopped)
+curl -fsS https://cottage-woodside-sync.fly.dev/healthz    # -> ok (wakes the machine)
+fly logs --app cottage-woodside-sync            # watch a request wake it, then it stops
 fly open --app cottage-woodside-sync            # sign in
 ```
+
+After a minute or two of no traffic the machine should auto-stop — `fly logs`
+prints `Pausing machine` / `machine started` lines as the proxy sleeps and
+wakes it. That is the cost saving working as intended.
 
 ### 8. Wire up the calendars
 
 In **Settings → Listings**, replace each placeholder import URL with the real
 Airbnb / Booking.com export URL, then paste each listing's outbound feed URL
 into the matching platform's calendar-import slot.
+
+---
+
+## Scheduling sync passes
+
+`POST /api/cron/sync` runs one sync pass over every feed whose `nextFetchAt` is
+due, then returns. It is protected by the `CRON_SECRET` bearer token. Pick
+**one** external scheduler to call it every 15–30 minutes. The request must
+stay open until the pass finishes — do not make it fire-and-forget, or Fly may
+stop the machine mid-pass.
+
+Responses: **200** = pass ran (or nothing was due), **409** = another pass held
+the `SyncLock` (harmless, the next tick covers it), **401** = wrong/missing
+token. Configure the scheduler to treat 200 and 409 as success.
+
+### Option A — GitHub Actions (no third-party account)
+
+`.github/workflows/cron-sync.yml` is already in the repo. To enable it:
+
+1. Repo → **Settings → Secrets and variables → Actions → New repository secret**:
+   - `SYNC_URL` = `https://cottage-woodside-sync.fly.dev` (no trailing slash)
+   - `CRON_SECRET` = the same value you set with `fly secrets set`
+2. Repo → **Actions** → enable workflows if prompted → open **cron-sync** →
+   **Run workflow** once to confirm it works.
+
+Caveats: GitHub cron is best-effort (runs can lag 5–20+ min) and GitHub
+**disables scheduled workflows after 60 days with no commits to the repo** —
+push anything, or hit **Run workflow**, to re-arm it.
+
+### Option B — cron-job.org (tighter timing)
+
+1. Create a free account at <https://cron-job.org>.
+2. **Create cronjob**:
+   - URL: `https://cottage-woodside-sync.fly.dev/api/cron/sync`
+   - Request method: **POST**
+   - Schedule: every 15 minutes
+   - **Headers**: `Authorization: Bearer <CRON_SECRET>`
+   - Save & enable.
+3. Under the job's settings, treat HTTP 200 **and** 409 as success if it lets
+   you, and turn off failure email for 409.
+
+Caveat: cron-job.org's free tier aborts the request after ~30 s. A sync pass
+over ~12 feeds is normally well under that, but if it does time out the pass
+**still finishes server-side** — the timeout is only cosmetic in the job log.
 
 ---
 
@@ -118,7 +178,8 @@ into the matching platform's calendar-import slot.
 | Shell in | `fly ssh console --app cottage-woodside-sync` |
 | Force a resync (due feeds) | `curl -fsS -m 300 -X POST -H "Authorization: Bearer <CRON_SECRET>" https://<app>.fly.dev/api/cron/sync` — or the dashboard's **Sync all now** |
 | Scale web memory | `fly scale memory 1024 --process-group web` |
-| Restart the worker | `fly machine restart <worker-machine-id>` |
+| Wake the machine now | `curl -fsS https://<app>.fly.dev/healthz` |
+| Keep it awake (debugging) | set `auto_stop_machines = "off"` + `min_machines_running = 1` in `fly.toml`, `fly deploy`; revert when done |
 
 ## Backups
 
@@ -143,5 +204,22 @@ fly secrets set APP_URL="https://sync.yourdomain.com" --app cottage-woodside-syn
 
 ## Cost sketch
 
-`shared-cpu-1x` 512 MB web + 256 MB worker + a `shared-cpu-1x` Postgres with a
-3 GB volume — roughly a few USD/month. Tune with `fly scale`.
+Rough, at current Fly.io pay-as-you-go rates (check
+<https://fly.io/docs/about/pricing/> — there is no standing free tier once a
+card is on file):
+
+| Item | Notes | ~USD/mo |
+|---|---|---|
+| **web** `shared-cpu-1x` 512 MB | auto-stopped; runs only for the cron ping (~72×/day) + dashboard use — on the order of 30–60 machine-hours/mo | **$0.20–0.50** |
+| **Postgres** `shared-cpu-1x` 256 MB | runs 24/7, cannot auto-stop | **$2–3** |
+| Postgres volume + snapshots | 3 GB @ ~$0.15/GB/mo + snapshot storage | **$0.50–0.75** |
+| Shared IPv4 + IPv6 | free for an HTTPS-only app behind the proxy | $0 |
+| Bandwidth | iCal payloads are a few KB | ~$0 |
+| **Total** | | **~$3–5/mo** |
+
+Essentially the whole bill is Postgres. Dropping the always-on `worker`
+machine saves ~$2/mo; auto-stopping `web` saves ~$3/mo versus running it 24/7.
+The external scheduler (GitHub Actions or cron-job.org free tier) is $0.
+
+To go lower you would have to move Postgres off Fly (e.g. a free-tier Neon /
+Supabase instance) — that is the only remaining always-on cost.
