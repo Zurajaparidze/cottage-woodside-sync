@@ -28,7 +28,11 @@ export async function POST(req: NextRequest) {
 
   let listingIds: string[] | undefined;
   try {
-    const raw = req.headers.get("content-length") ? await req.json() : undefined;
+    // Don't gate on the content-length header: a bodyless POST can still
+    // arrive with "Content-Length: 0" (e.g. added by an intermediate proxy),
+    // and that header string is truthy even though there is nothing to parse.
+    const text = await req.text();
+    const raw = text.length > 0 ? JSON.parse(text) : undefined;
     listingIds = bodySchema.parse(raw)?.listingIds;
   } catch {
     return NextResponse.json({ error: "invalid body" }, { status: 400 });
