@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiFetch, Button, Card, Pill, cn, inputCls } from "@/components/ui";
+import { apiFetch, Button, Card, Pill, cn } from "@/components/ui";
 
 interface CalEvent {
   id: string;
@@ -38,6 +38,17 @@ interface CalData {
   events: CalEvent[];
   blocks: CalBlock[];
 }
+interface InventoryDay {
+  date: string;
+  availableCount: number;
+  soldOut: boolean;
+}
+interface InventoryData {
+  totalRooms: number;
+  days: InventoryDay[];
+}
+
+const MAX_PILLS = 4;
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (s: string, n: number) => {
@@ -50,12 +61,18 @@ const monthLabel = (y: number, m: number) =>
 
 const sourceTone = (s: string) => (s === "AIRBNB" ? "AIRBNB" : s === "BOOKING" ? "BOOKING" : "MANUAL");
 
+/** "Room 1 — Forest View & Fireplace" -> "R1"; falls back to the first word. */
+function shortRoom(name: string): string {
+  const m = name.match(/Room\s*(\d+)/i);
+  return m ? `R${m[1]}` : name.split(" ")[0]!;
+}
+
 export function CalendarView() {
   const now = new Date();
   const [year, setYear] = useState(now.getUTCFullYear());
   const [month, setMonth] = useState(now.getUTCMonth());
-  const [roomId, setRoomId] = useState<string>("");
   const [data, setData] = useState<CalData | null>(null);
+  const [inventory, setInventory] = useState<InventoryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<CalEvent | null>(null);
 
@@ -69,36 +86,56 @@ export function CalendarView() {
   const load = useCallback(async () => {
     setLoading(true);
     const qs = new URLSearchParams({ from: gridStart, to: addDays(gridStart, 42) });
-    if (roomId) qs.set("roomId", roomId);
     try {
-      const d = await apiFetch<CalData>(`/api/calendar?${qs}`);
-      setData(d);
-      if (!roomId && d.rooms[0]) setRoomId(d.rooms[0].id);
+      const [cal, inv] = await Promise.all([
+        apiFetch<CalData>(`/api/calendar?${qs}`),
+        apiFetch<InventoryData>(`/api/inventory?${qs}`),
+      ]);
+      setData(cal);
+      setInventory(inv);
     } finally {
       setLoading(false);
     }
-  }, [gridStart, roomId]);
+  }, [gridStart]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const activeRoom = roomId || data?.rooms[0]?.id || "";
+  // Every booking/block across all 5 rooms, stacked per day — no room filter.
   const eventsByDay = useMemo(() => {
     const map = new Map<string, CalEvent[]>();
     for (const ev of data?.events ?? []) {
-      if (activeRoom && ev.roomId !== activeRoom) continue;
       for (let d = ev.startDate; d < ev.endDate; d = addDays(d, 1)) {
         (map.get(d) ?? map.set(d, []).get(d)!).push(ev);
       }
     }
+    for (const list of map.values()) list.sort((a, b) => a.roomName.localeCompare(b.roomName));
     return map;
-  }, [data, activeRoom]);
-  const blockByDay = useMemo(() => {
-    const map = new Map<string, CalBlock>();
-    for (const b of data?.blocks ?? []) if (!activeRoom || b.roomId === activeRoom) map.set(b.date, b);
+  }, [data]);
+
+  // Rooms canonically blocked that day with no event pill covering them — e.g. a
+  // reservation-adjacent buffer day, or an ambiguous imported "closed" status.
+  // These still count toward the available/sold-out figure; surfacing them here
+  // is what makes that number reconcilable against what's visibly on the grid.
+  const hiddenBlocksByDay = useMemo(() => {
+    const map = new Map<string, CalBlock[]>();
+    for (const b of data?.blocks ?? []) {
+      const shown = eventsByDay.get(b.date)?.some((e) => e.roomId === b.roomId);
+      if (shown) continue;
+      (map.get(b.date) ?? map.set(b.date, []).get(b.date)!).push(b);
+    }
     return map;
-  }, [data, activeRoom]);
+  }, [data, eventsByDay]);
+
+  const inventoryByDay = useMemo(() => {
+    const map = new Map<string, InventoryDay>();
+    for (const d of inventory?.days ?? []) map.set(d.date, d);
+    return map;
+  }, [inventory]);
+  const totalRooms = inventory?.totalRooms ?? data?.rooms.length ?? 0;
+
+  const roomNameById = useMemo(() => new Map((data?.rooms ?? []).map((r) => [r.id, r.name])), [data]);
 
   const groupSpread = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -118,6 +155,10 @@ export function CalendarView() {
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl font-bold text-ink">Calendar</h1>
+          <p className="mt-0.5 text-sm text-ink-muted">Every room&apos;s bookings, plus sellable rooms remaining per day.</p>
+        </div>
         <div className="flex items-center gap-2">
           <Button onClick={() => shift(-1)} aria-label="Previous month">
             ‹
@@ -129,20 +170,6 @@ export function CalendarView() {
             ›
           </Button>
         </div>
-        <select
-          className={cn(inputCls, "max-w-[16rem]")}
-          value={activeRoom}
-          onChange={(e) => {
-            setRoomId(e.target.value);
-            setSelected(null);
-          }}
-        >
-          {(data?.rooms ?? []).map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </select>
       </header>
 
       <div className="flex flex-wrap gap-3 text-xs text-ink-muted">
@@ -156,7 +183,18 @@ export function CalendarView() {
           <span className="h-2.5 w-2.5 rounded-sm bg-manual" /> Manual
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-line" /> blocked (no event)
+          <span className="h-1.5 w-1.5 rounded-full bg-line" /> blocked, no listed booking (buffer day / ambiguous status)
+        </span>
+        <span className="ml-auto inline-flex items-center gap-3">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2.5 w-2.5 rounded-sm bg-ok" /> all free
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2.5 w-2.5 rounded-sm bg-warn" /> partial
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2.5 w-2.5 rounded-sm bg-crit" /> sold out
+          </span>
         </span>
       </div>
 
@@ -172,12 +210,16 @@ export function CalendarView() {
           {gridDays.map((day) => {
             const inMonth = new Date(day + "T00:00:00Z").getUTCMonth() === month;
             const evs = eventsByDay.get(day) ?? [];
-            const blk = blockByDay.get(day);
+            const hidden = hiddenBlocksByDay.get(day) ?? [];
+            const inv = inventoryByDay.get(day);
+            const tone = !inv ? null : inv.soldOut ? "crit" : inv.availableCount === totalRooms ? "ok" : "warn";
+            const shownEvs = evs.slice(0, MAX_PILLS);
+            const overflow = evs.length - shownEvs.length;
             return (
               <div
                 key={day}
                 className={cn(
-                  "min-h-[86px] border-b border-r border-line p-1.5 last:border-r-0",
+                  "min-h-[136px] border-b border-r border-line p-1.5 last:border-r-0",
                   !inMonth && "bg-[color:var(--snow)] text-ink-muted",
                 )}
               >
@@ -185,25 +227,42 @@ export function CalendarView() {
                   <span className={cn("text-xs tabular", inMonth ? "text-ink" : "text-ink-muted")}>
                     {Number(day.slice(-2))}
                   </span>
-                  {blk && evs.length === 0 ? (
-                    <span className="h-1.5 w-1.5 rounded-full bg-line" title={`blocked · ${blk.reason}`} />
+                  {inv ? (
+                    <span
+                      className={cn(
+                        "text-[10px] font-semibold tabular",
+                        tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-crit",
+                      )}
+                    >
+                      {inv.soldOut ? "Sold out" : `${inv.availableCount} avail`}
+                    </span>
                   ) : null}
                 </div>
-                <div className="space-y-0.5">
-                  {evs.slice(0, 3).map((ev) => (
+                <div className="space-y-px">
+                  {shownEvs.map((ev) => (
                     <button
                       key={ev.id + day}
                       onClick={() => setSelected(ev)}
                       className={cn(
-                        "block w-full truncate rounded px-1 py-0.5 text-left text-[10px] font-medium text-white",
+                        "block w-full truncate rounded-sm px-1 py-px text-left text-[9px] leading-[13px] font-medium text-white",
                         ev.source === "AIRBNB" ? "bg-airbnb" : ev.source === "BOOKING" ? "bg-booking" : "bg-manual",
                       )}
-                      title={`${ev.listingName ?? ev.source} · ${ev.startDate}→${ev.endDate}`}
+                      title={`${ev.roomName} · ${ev.listingName ?? ev.source} · ${ev.startDate}→${ev.endDate}`}
                     >
+                      <span className="font-semibold">{shortRoom(ev.roomName)}</span>{" "}
                       {ev.summary || ev.listingName || ev.source}
                     </button>
                   ))}
-                  {evs.length > 3 ? <span className="text-[10px] text-ink-muted">+{evs.length - 3} more</span> : null}
+                  {overflow > 0 ? <span className="block text-[9px] text-ink-muted">+{overflow} more</span> : null}
+                  {hidden.length > 0 ? (
+                    <span
+                      className="block truncate text-[9px] text-ink-muted"
+                      title={hidden.map((b) => `${roomNameById.get(b.roomId) ?? b.roomId}: ${b.reason}`).join("; ")}
+                    >
+                      <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-line align-middle" />
+                      {hidden.length} room{hidden.length === 1 ? "" : "s"} blocked (no booking)
+                    </span>
+                  ) : null}
                 </div>
               </div>
             );
@@ -292,6 +351,10 @@ function EventDetail({
         <dt className="text-ink-muted">Last seen</dt>
         <dd className="text-xs">{new Date(ev.lastSeenAt).toLocaleString()}</dd>
       </dl>
+      <p className="mt-3 text-xs text-ink-muted">
+        Neither Airbnb nor Booking.com include the guest&apos;s name in their calendar export — this is all either
+        platform exposes.
+      </p>
 
       {spread.length > 1 ? (
         <p className="mt-3 rounded-lg bg-[color:var(--snow)] px-3 py-2 text-xs text-ink">

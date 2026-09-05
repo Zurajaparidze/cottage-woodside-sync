@@ -97,7 +97,13 @@ export function OverviewView({ data }: { data: Overview }) {
                 <Dot tone={r.health} />
                 <span className="font-medium text-ink">{r.name}</span>
               </span>
-              <span className="text-ink-muted tabular">{r.blockedNights30} blocked night(s) / next 30d</span>
+              <span className="text-ink-muted tabular">
+                {r.reservedNights30} reserved night{r.reservedNights30 === 1 ? "" : "s"}
+                {r.otherBlockedNights30 > 0 ? (
+                  <> · {r.otherBlockedNights30} other blocked</>
+                ) : null}{" "}
+                / next 30d
+              </span>
             </div>
           ))}
         </div>

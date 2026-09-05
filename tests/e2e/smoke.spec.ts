@@ -23,10 +23,10 @@ test("operator smoke: login → add listing → calendar → manual sync", async
 
   await expect(page.getByText("E2E Smoke Listing")).toBeVisible();
 
-  // --- calendar renders ---
+  // --- calendar renders (unified all-rooms grid, with per-day available count) ---
   await page.getByRole("link", { name: "Calendar" }).click();
   await expect(page.getByText(/Booking\.com/)).toBeVisible();
-  await expect(page.locator("select")).toBeVisible();
+  await expect(page.getByText(/avail|Sold out/).first()).toBeVisible();
 
   // --- manual sync from Overview ---
   await page.getByRole("link", { name: "Overview" }).click();

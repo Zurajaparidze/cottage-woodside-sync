@@ -50,7 +50,10 @@ export interface Overview {
     name: string;
     slug: string;
     sortOrder: number;
-    blockedNights30: number;
+    /** nights blocked by an actual CONFIRMED guest reservation (individual, Lodge, or pool Suite). */
+    reservedNights30: number;
+    /** nights blocked for any other reason (manual block, or an ambiguous imported/unknown status) — real, but not a guest occupying the room. */
+    otherBlockedNights30: number;
     health: Health;
     listingIds: string[];
   }[];
@@ -97,11 +100,16 @@ export async function buildOverview(prisma: PrismaClient): Promise<Overview> {
   ]);
 
   const blockedByRoom = await prisma.availabilityBlock.groupBy({
-    by: ["roomId"],
+    by: ["roomId", "reason"],
     where: { date: { gte: toDbDate(today), lt: toDbDate(in30) } },
     _count: { _all: true },
   });
-  const blocked30 = new Map(blockedByRoom.map((b) => [b.roomId, b._count._all]));
+  const reserved30 = new Map<string, number>();
+  const otherBlocked30 = new Map<string, number>();
+  for (const b of blockedByRoom) {
+    const target = b.reason === "RESERVATION" ? reserved30 : otherBlocked30;
+    target.set(b.roomId, (target.get(b.roomId) ?? 0) + b._count._all);
+  }
 
   const listingHealth = new Map<string, Health>();
   const outListings: OverviewListing[] = listings.map((l) => {
@@ -149,7 +157,8 @@ export async function buildOverview(prisma: PrismaClient): Promise<Overview> {
       name: r.name,
       slug: r.slug,
       sortOrder: r.sortOrder,
-      blockedNights30: blocked30.get(r.id) ?? 0,
+      reservedNights30: reserved30.get(r.id) ?? 0,
+      otherBlockedNights30: otherBlocked30.get(r.id) ?? 0,
       health,
       listingIds,
     };
