@@ -8,6 +8,7 @@ import { apiFetch, cn } from "@/components/ui";
 const NAV = [
   { href: "/", label: "Overview" },
   { href: "/calendar", label: "Calendar" },
+  { href: "/inventory", label: "Inventory" },
   { href: "/conflicts", label: "Conflicts" },
   { href: "/logs", label: "Sync log" },
   { href: "/settings", label: "Settings" },
