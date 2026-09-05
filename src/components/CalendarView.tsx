@@ -24,31 +24,36 @@ interface CalEvent {
   firstSeenAt: string;
   lastSeenAt: string;
 }
-interface CalBlock {
-  roomId: string;
-  date: string;
-  reason: string;
-  primaryReservationId: string | null;
-  contributingCount: number;
-}
 interface CalData {
   from: string;
   to: string;
   rooms: { id: string; name: string; slug: string; sortOrder: number }[];
   events: CalEvent[];
-  blocks: CalBlock[];
+}
+
+type OccupancyCategory = "INDIVIDUAL" | "ENTIRE_LODGE" | "POOL_SUITE" | "MANUAL_BLOCK" | "IMPORTED_BLOCK" | "UNKNOWN";
+interface RoomOccupancy {
+  roomId: string;
+  roomName: string;
+  occupiedBy: {
+    category: OccupancyCategory;
+    countsAsUnavailable: boolean;
+    reservationId: string | null;
+    source: "AIRBNB" | "BOOKING" | "MANUAL" | null;
+    listingId: string | null;
+    listingName: string | null;
+  } | null;
 }
 interface InventoryDay {
   date: string;
   availableCount: number;
   soldOut: boolean;
+  rooms: RoomOccupancy[];
 }
 interface InventoryData {
   totalRooms: number;
   days: InventoryDay[];
 }
-
-const MAX_PILLS = 4;
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (s: string, n: number) => {
@@ -60,11 +65,31 @@ const monthLabel = (y: number, m: number) =>
   new Date(Date.UTC(y, m, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
 const sourceTone = (s: string) => (s === "AIRBNB" ? "AIRBNB" : s === "BOOKING" ? "BOOKING" : "MANUAL");
+const platformShort = (s: string | null) => (s === "AIRBNB" ? "Airbnb" : s === "BOOKING" ? "Booking" : "manual");
 
 /** "Room 1 — Forest View & Fireplace" -> "R1"; falls back to the first word. */
 function shortRoom(name: string): string {
   const m = name.match(/Room\s*(\d+)/i);
   return m ? `R${m[1]}` : name.split(" ")[0]!;
+}
+
+/** One room's consolidated status label for a day, from the priority-resolved canonical row. */
+function statusLabel(occ: RoomOccupancy["occupiedBy"]): string {
+  if (!occ) return "free";
+  switch (occ.category) {
+    case "INDIVIDUAL":
+      return `Reserved (${platformShort(occ.source)})`;
+    case "ENTIRE_LODGE":
+      return `Reserved · Lodge (${platformShort(occ.source)})`;
+    case "POOL_SUITE":
+      return `Reserved · 2BR Suite (${platformShort(occ.source)})`;
+    case "MANUAL_BLOCK":
+      return "Blocked (manual)";
+    case "IMPORTED_BLOCK":
+      return "Hold (imported)";
+    case "UNKNOWN":
+      return "Hold (unknown)";
+  }
 }
 
 export function CalendarView() {
@@ -102,40 +127,13 @@ export function CalendarView() {
     void load();
   }, [load]);
 
-  // Every booking/block across all 5 rooms, stacked per day — no room filter.
-  const eventsByDay = useMemo(() => {
-    const map = new Map<string, CalEvent[]>();
-    for (const ev of data?.events ?? []) {
-      for (let d = ev.startDate; d < ev.endDate; d = addDays(d, 1)) {
-        (map.get(d) ?? map.set(d, []).get(d)!).push(ev);
-      }
-    }
-    for (const list of map.values()) list.sort((a, b) => a.roomName.localeCompare(b.roomName));
-    return map;
-  }, [data]);
-
-  // Rooms canonically blocked that day with no event pill covering them — e.g. a
-  // reservation-adjacent buffer day, or an ambiguous imported "closed" status.
-  // These still count toward the available/sold-out figure; surfacing them here
-  // is what makes that number reconcilable against what's visibly on the grid.
-  const hiddenBlocksByDay = useMemo(() => {
-    const map = new Map<string, CalBlock[]>();
-    for (const b of data?.blocks ?? []) {
-      const shown = eventsByDay.get(b.date)?.some((e) => e.roomId === b.roomId);
-      if (shown) continue;
-      (map.get(b.date) ?? map.set(b.date, []).get(b.date)!).push(b);
-    }
-    return map;
-  }, [data, eventsByDay]);
-
+  const eventsById = useMemo(() => new Map((data?.events ?? []).map((e) => [e.id, e])), [data]);
   const inventoryByDay = useMemo(() => {
     const map = new Map<string, InventoryDay>();
     for (const d of inventory?.days ?? []) map.set(d.date, d);
     return map;
   }, [inventory]);
-  const totalRooms = inventory?.totalRooms ?? data?.rooms.length ?? 0;
-
-  const roomNameById = useMemo(() => new Map((data?.rooms ?? []).map((r) => [r.id, r.name])), [data]);
+  const totalRooms = inventory?.totalRooms ?? data?.rooms.length ?? 5;
 
   const groupSpread = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -157,7 +155,9 @@ export function CalendarView() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold text-ink">Calendar</h1>
-          <p className="mt-0.5 text-sm text-ink-muted">Every room&apos;s bookings, plus sellable rooms remaining per day.</p>
+          <p className="mt-0.5 text-sm text-ink-muted">
+            Every physical room&apos;s status per day, plus sellable rooms remaining.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button onClick={() => shift(-1)} aria-label="Previous month">
@@ -172,18 +172,18 @@ export function CalendarView() {
         </div>
       </header>
 
-      <div className="flex flex-wrap gap-3 text-xs text-ink-muted">
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-muted">
         <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-airbnb" /> Airbnb
+          <span className="h-2.5 w-2.5 rounded-sm bg-airbnb" /> Airbnb reservation
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-booking" /> Booking.com
+          <span className="h-2.5 w-2.5 rounded-sm bg-booking" /> Booking.com reservation
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-manual" /> Manual
+          <span className="h-2.5 w-2.5 rounded-sm bg-manual" /> manual block
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="h-1.5 w-1.5 rounded-full bg-line" /> blocked, no listed booking (buffer day / ambiguous status)
+          <span className="h-1.5 w-1.5 rounded-full bg-line" /> imported hold — shown, but not counted against availability
         </span>
         <span className="ml-auto inline-flex items-center gap-3">
           <span className="inline-flex items-center gap-1">
@@ -209,21 +209,17 @@ export function CalendarView() {
         <div className="grid grid-cols-7">
           {gridDays.map((day) => {
             const inMonth = new Date(day + "T00:00:00Z").getUTCMonth() === month;
-            const evs = eventsByDay.get(day) ?? [];
-            const hidden = hiddenBlocksByDay.get(day) ?? [];
             const inv = inventoryByDay.get(day);
             const tone = !inv ? null : inv.soldOut ? "crit" : inv.availableCount === totalRooms ? "ok" : "warn";
-            const shownEvs = evs.slice(0, MAX_PILLS);
-            const overflow = evs.length - shownEvs.length;
             return (
               <div
                 key={day}
                 className={cn(
-                  "min-h-[136px] border-b border-r border-line p-1.5 last:border-r-0",
-                  !inMonth && "bg-[color:var(--snow)] text-ink-muted",
+                  "min-h-[124px] border-b border-r border-line p-1.5 last:border-r-0",
+                  !inMonth && "bg-[color:var(--snow)]",
                 )}
               >
-                <div className="mb-1 flex items-center justify-between">
+                <div className="mb-0.5 flex items-center justify-between">
                   <span className={cn("text-xs tabular", inMonth ? "text-ink" : "text-ink-muted")}>
                     {Number(day.slice(-2))}
                   </span>
@@ -239,30 +235,52 @@ export function CalendarView() {
                   ) : null}
                 </div>
                 <div className="space-y-px">
-                  {shownEvs.map((ev) => (
-                    <button
-                      key={ev.id + day}
-                      onClick={() => setSelected(ev)}
-                      className={cn(
-                        "block w-full truncate rounded-sm px-1 py-px text-left text-[9px] leading-[13px] font-medium text-white",
-                        ev.source === "AIRBNB" ? "bg-airbnb" : ev.source === "BOOKING" ? "bg-booking" : "bg-manual",
-                      )}
-                      title={`${ev.roomName} · ${ev.listingName ?? ev.source} · ${ev.startDate}→${ev.endDate}`}
-                    >
-                      <span className="font-semibold">{shortRoom(ev.roomName)}</span>{" "}
-                      {ev.summary || ev.listingName || ev.source}
-                    </button>
-                  ))}
-                  {overflow > 0 ? <span className="block text-[9px] text-ink-muted">+{overflow} more</span> : null}
-                  {hidden.length > 0 ? (
-                    <span
-                      className="block truncate text-[9px] text-ink-muted"
-                      title={hidden.map((b) => `${roomNameById.get(b.roomId) ?? b.roomId}: ${b.reason}`).join("; ")}
-                    >
-                      <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-line align-middle" />
-                      {hidden.length} room{hidden.length === 1 ? "" : "s"} blocked (no booking)
-                    </span>
-                  ) : null}
+                  {(inv?.rooms ?? []).map((room) => {
+                    const occ = room.occupiedBy;
+                    const ev = occ?.reservationId ? eventsById.get(occ.reservationId) : undefined;
+                    const isReserved =
+                      occ?.category === "INDIVIDUAL" || occ?.category === "ENTIRE_LODGE" || occ?.category === "POOL_SUITE";
+                    const soft = occ?.category === "IMPORTED_BLOCK" || occ?.category === "UNKNOWN";
+                    const body = (
+                      <>
+                        <span className={cn("font-semibold", occ ? "" : "text-ink-muted")}>{shortRoom(room.roomName)}</span>{" "}
+                        {statusLabel(occ)}
+                      </>
+                    );
+                    const base = "block w-full truncate rounded-sm px-1 py-px text-left text-[9px] leading-[13px]";
+                    if (!occ) {
+                      return (
+                        <div key={room.roomId} className={cn(base, "text-ink-muted")}>
+                          {body}
+                        </div>
+                      );
+                    }
+                    const filled = isReserved
+                      ? occ.source === "AIRBNB"
+                        ? "bg-airbnb text-white"
+                        : occ.source === "BOOKING"
+                          ? "bg-booking text-white"
+                          : "bg-manual text-white"
+                      : occ.category === "MANUAL_BLOCK"
+                        ? "bg-manual text-white"
+                        : "text-ink-muted";
+                    return ev ? (
+                      <button
+                        key={room.roomId}
+                        onClick={() => setSelected(ev)}
+                        className={cn(base, "font-medium", filled)}
+                        title={`${room.roomName} · ${occ.listingName ?? occ.source ?? occ.category}`}
+                      >
+                        {soft ? <span className="mr-0.5 inline-block h-1 w-1 rounded-full bg-line align-middle" /> : null}
+                        {body}
+                      </button>
+                    ) : (
+                      <div key={room.roomId} className={cn(base, filled)}>
+                        {soft ? <span className="mr-0.5 inline-block h-1 w-1 rounded-full bg-line align-middle" /> : null}
+                        {body}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );

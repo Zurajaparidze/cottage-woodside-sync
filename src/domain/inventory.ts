@@ -4,14 +4,17 @@ import { eachDayIso, isoFromDb, toDbDate } from "@/lib/dates";
 /**
  * Property-wide sellable-room count, per day.
  *
- * `availableCount` = total physical rooms minus however many have a canonical
- * `AvailabilityBlock` that day, for any reason — a CONFIRMED guest reservation
- * (individual, Entire Lodge fan-out, or pool-allocated 2BR Suite room), a manual
- * block, or an ambiguous imported/unknown status. All of them already keep the
- * room off every outbound feed (see outbound/generate.ts), so none of them are
- * actually sellable that day. The `occupiedBy.category` on each room in the
- * breakdown is what distinguishes *why* — a real reservation vs. a manual block
- * vs. an ambiguous status — without affecting the count itself.
+ * A room counts against `availableCount` only when we can positively attribute
+ * its unavailability: a resolved guest reservation (`RESERVATION` — individual,
+ * Entire Lodge, or pool Suite) or a manual block the operator set themselves
+ * (`MANUAL`). Ambiguous third-party "not available" / "CLOSED" holds
+ * (`IMPORTED_BLOCK`) and unparseable statuses (`UNKNOWN`) are NOT counted:
+ * in practice a large share of them are our own outbound feed reflected back
+ * by Airbnb/Booking.com in a reshaped date range that defeats the exact-match
+ * echo suppression (see outbound/regenerate.ts + ingest/runFeedSync.ts), and
+ * counting those was producing false "Sold out" days. They are still reported
+ * per room in the breakdown (`occupiedBy.category`) and still keep the room off
+ * every outbound feed — they just don't drive the sellable count.
  */
 
 export type OccupancyCategory =
@@ -22,11 +25,18 @@ export type OccupancyCategory =
   | "IMPORTED_BLOCK"
   | "UNKNOWN";
 
+/** Categories we trust enough to subtract from the sellable-room count. */
+function countsAsUnavailable(category: OccupancyCategory): boolean {
+  return category === "INDIVIDUAL" || category === "ENTIRE_LODGE" || category === "POOL_SUITE" || category === "MANUAL_BLOCK";
+}
+
 export interface RoomOccupancy {
   roomId: string;
   roomName: string;
   occupiedBy: {
     category: OccupancyCategory;
+    /** true for a real reservation or a manual block; false for an ambiguous imported/unknown hold. */
+    countsAsUnavailable: boolean;
     reservationId: string | null;
     source: "AIRBNB" | "BOOKING" | "MANUAL" | null;
     listingId: string | null;
@@ -110,15 +120,20 @@ export async function buildInventory(
 
   const days: InventoryDay[] = eachDayIso(range.from, range.to).map((date) => {
     const forDay = byDate.get(date);
+    let unavailable = 0;
     const roomsOut: RoomOccupancy[] = rooms.map((room) => {
       const block = forDay?.get(room.id);
       if (!block) return { roomId: room.id, roomName: room.name, occupiedBy: null };
 
+      const category = categorize(block);
+      const counts = countsAsUnavailable(category);
+      if (counts) unavailable += 1;
       return {
         roomId: room.id,
         roomName: room.name,
         occupiedBy: {
-          category: categorize(block),
+          category,
+          countsAsUnavailable: counts,
           reservationId: block.primaryReservation?.id ?? null,
           source: block.primaryReservation?.source ?? null,
           listingId: block.primaryReservation?.sourceListing?.id ?? null,
@@ -127,7 +142,7 @@ export async function buildInventory(
       };
     });
 
-    const availableCount = rooms.length - (forDay?.size ?? 0);
+    const availableCount = rooms.length - unavailable;
     return { date, availableCount, soldOut: availableCount <= 0, rooms: roomsOut };
   });
 

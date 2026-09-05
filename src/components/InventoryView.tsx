@@ -7,6 +7,7 @@ type OccupancyCategory = "INDIVIDUAL" | "ENTIRE_LODGE" | "POOL_SUITE" | "MANUAL_
 
 interface OccupiedBy {
   category: OccupancyCategory;
+  countsAsUnavailable: boolean;
   reservationId: string | null;
   source: "AIRBNB" | "BOOKING" | "MANUAL" | null;
   listingId: string | null;
@@ -36,13 +37,13 @@ const CATEGORY_LABEL: Record<OccupancyCategory, string> = {
   ENTIRE_LODGE: "Entire Lodge booking",
   POOL_SUITE: "2BR Suite allocation",
   MANUAL_BLOCK: "Manual block",
-  IMPORTED_BLOCK: "Imported block (ambiguous status)",
-  UNKNOWN: "Unknown status",
+  IMPORTED_BLOCK: "Imported hold — not counted",
+  UNKNOWN: "Unknown hold — not counted",
 };
 
 function categoryTone(occ: OccupiedBy): string {
+  if (!occ.countsAsUnavailable) return "neutral"; // ambiguous imported/unknown hold
   if (occ.category === "MANUAL_BLOCK") return "MANUAL";
-  if (occ.category === "IMPORTED_BLOCK" || occ.category === "UNKNOWN") return "warn";
   return occ.source ?? "neutral"; // AIRBNB / BOOKING
 }
 

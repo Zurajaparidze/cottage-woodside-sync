@@ -57,6 +57,7 @@ describe.skipIf(!hasTestDb)("buildInventory (integration)", () => {
     const room1 = rooms.find((r) => r.roomId === roomIds["room-1"])!;
     expect(room1.occupiedBy).toMatchObject({
       category: "INDIVIDUAL",
+      countsAsUnavailable: true,
       source: "AIRBNB",
       listingId: listingIds["abnb-1"],
       listingName: "abnb-1",
@@ -132,6 +133,26 @@ describe.skipIf(!hasTestDb)("buildInventory (integration)", () => {
     // only the breakdown category tells you *why* it's occupied.
     expect(availableCount).toBe(4);
     const room2 = rooms.find((r) => r.roomId === roomIds["room-2"])!;
-    expect(room2.occupiedBy).toMatchObject({ category: "MANUAL_BLOCK", source: "MANUAL" });
+    expect(room2.occupiedBy).toMatchObject({ category: "MANUAL_BLOCK", source: "MANUAL", countsAsUnavailable: true });
+  });
+
+  it("an ambiguous imported 'not available' block is shown but does NOT reduce availableCount", async () => {
+    const { listingIds, roomIds } = await seedTopology(prisma);
+    const day = plusDays(60);
+    // A block-shaped event (not a reservation) — the shape Airbnb/Booking.com use
+    // both for genuine third-party holds and for re-exporting our own feed.
+    const dirty = await ingest(
+      listingIds["abnb-3"]!,
+      icalWith({ uid: "imp-1@airbnb.com", start: day, end: plusDays(63), summary: "Airbnb (Not available)", prodid: "-//Airbnb//EN" }),
+    );
+    await finalizeCanonical(prisma, dirty);
+
+    const result = await buildInventory(prisma, dayRange(day));
+    const { availableCount, soldOut, rooms } = result.days[0]!;
+    expect(availableCount).toBe(5); // not reduced — we can't attribute this block
+    expect(soldOut).toBe(false);
+
+    const room3 = rooms.find((r) => r.roomId === roomIds["room-3"])!;
+    expect(room3.occupiedBy).toMatchObject({ category: "IMPORTED_BLOCK", countsAsUnavailable: false });
   });
 });
