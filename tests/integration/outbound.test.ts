@@ -98,6 +98,60 @@ describe.skipIf(!hasTestDb)("outbound feeds (integration)", () => {
     }
   });
 
+  it("Entire Lodge's own feed blocks when only an individual room is booked (reverse direction)", async () => {
+    const { listingIds } = await seedTopology(prisma);
+    const start = plusDays(60);
+    const end = plusDays(62);
+    // Nobody has booked the Lodge listing itself — only Woodside #5 (room 5).
+    const dirty = await ingest(
+      listingIds["abnb-5"]!,
+      icalWith({ uid: "ind5@airbnb.com", start, end, prodid: "-//Airbnb//EN" }),
+    );
+    await finalizeCanonical(prisma, dirty);
+
+    const lodgeFeed = await prisma.generatedFeed.findUniqueOrThrow({ where: { listingId: listingIds["abnb-lodge"]! } });
+    expect(lodgeFeed.ranges).toEqual([{ start, end }]);
+  });
+
+  it("2BR Suite outbound feed auto-blocks from room contention alone, with no Suite reservation", async () => {
+    const { listingIds, roomIds } = await seedTopology(prisma);
+    const start = plusDays(70);
+    const end = plusDays(73);
+
+    // Individually book 3 of the Suite's 4 candidate rooms (1, 2, 3). No one has
+    // booked the 2BR Suite listing itself — only 1 of its 4 pool rooms is free.
+    let dirty: string[] = [];
+    for (const key of ["abnb-1", "abnb-2", "abnb-3"] as const) {
+      dirty = dirty.concat(
+        await ingest(listingIds[key]!, icalWith({ uid: `${key}@airbnb.com`, start, end, prodid: "-//Airbnb//EN" })),
+      );
+    }
+    await finalizeCanonical(prisma, [...new Set(dirty)]);
+
+    expect(await prisma.pooledAllocation.count()).toBe(0); // no Suite reservation exists
+    const suiteFeed = await prisma.generatedFeed.findUniqueOrThrow({ where: { listingId: listingIds["abnb-suite"]! } });
+    expect(suiteFeed.ranges).toEqual([{ start, end }]);
+
+    // room 4 (the one still free) is untouched — only rooms 1-3 are individually booked.
+    expect(await prisma.availabilityBlock.count({ where: { roomId: roomIds["room-4"] } })).toBe(0);
+  });
+
+  it("2BR Suite outbound feed stays available while 2+ of its 4 pool rooms are free", async () => {
+    const { listingIds } = await seedTopology(prisma);
+    const start = plusDays(80);
+    const end = plusDays(83);
+
+    // Only 1 of the 4 candidate rooms taken -> 3 still free, well above the 2 required.
+    const dirty = await ingest(
+      listingIds["abnb-1"]!,
+      icalWith({ uid: "ind1-b@airbnb.com", start, end, prodid: "-//Airbnb//EN" }),
+    );
+    await finalizeCanonical(prisma, dirty);
+
+    const suiteFeed = await prisma.generatedFeed.findUniqueOrThrow({ where: { listingId: listingIds["abnb-suite"]! } });
+    expect(suiteFeed.ranges).toEqual([]);
+  });
+
   it("suppresses its own feed when re-imported (no phantom reservations, idempotent)", async () => {
     const { listingIds } = await seedTopology(prisma);
     const start = plusDays(50);

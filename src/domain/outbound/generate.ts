@@ -37,8 +37,11 @@ export function coalesceDates(dates: string[]): FeedRange[] {
  * Build one listing's outbound .ics from canonical availability.
  *  - FIXED listing: a date is blocked if ANY mapped room is blocked (union).
  *  - POOL listing (2BR Suite): blocked for the dates of its own active bookings
- *    (it is sold once); its physical rooms float and are handled by the pool
- *    allocator, so they are not unioned here.
+ *    (it is sold once), UNION any date where fewer than `poolUnitsPerBooking` of
+ *    its candidate rooms are currently free — e.g. 3 of the 4 candidate rooms
+ *    already taken by individual/Lodge bookings leaves only 1 free, so the Suite
+ *    must show unavailable even though no one has booked the Suite itself. Its
+ *    physical rooms otherwise float and are handled by the pool allocator.
  * Events carry a generic "Not available" summary — no room names, no provenance.
  */
 export async function generateListingIcs(
@@ -60,13 +63,36 @@ export async function generateListingIcs(
   let blockedDates: string[];
 
   if (listing.allocationMode === "POOL") {
-    const allocs = await prisma.pooledAllocation.findMany({
-      where: { sourceListingId: listingId, status: { not: "CANCELLED" } },
-      select: { startDate: true, endDate: true },
-    });
-    blockedDates = allocs.flatMap((a) =>
+    const [allocs, poolBlocks] = await Promise.all([
+      prisma.pooledAllocation.findMany({
+        where: { sourceListingId: listingId, status: { not: "CANCELLED" } },
+        select: { startDate: true, endDate: true },
+      }),
+      prisma.availabilityBlock.findMany({
+        where: { roomId: { in: roomIds }, date: { gte: toDbDate(windowStart), lt: toDbDate(windowEnd) } },
+        select: { roomId: true, date: true },
+      }),
+    ]);
+    const ownBookingDates = allocs.flatMap((a) =>
       enumerate(isoFromDb(a.startDate), isoFromDb(a.endDate), windowStart, windowEnd),
     );
+
+    // How many candidate rooms are blocked (any reason — a manual or ambiguous
+    // block also takes a room off the market) on each date any of them has a
+    // block at all; a date absent here has every candidate room free.
+    const blockedRoomsByDate = new Map<string, Set<string>>();
+    for (const b of poolBlocks) {
+      const iso = isoFromDb(b.date);
+      const set = blockedRoomsByDate.get(iso) ?? new Set<string>();
+      set.add(b.roomId);
+      blockedRoomsByDate.set(iso, set);
+    }
+    const requiredCount = listing.poolUnitsPerBooking ?? roomIds.length;
+    const contentionDates = [...blockedRoomsByDate.entries()]
+      .filter(([, blockedRoomIds]) => roomIds.length - blockedRoomIds.size < requiredCount)
+      .map(([date]) => date);
+
+    blockedDates = [...new Set([...ownBookingDates, ...contentionDates])];
   } else {
     const blocks = await prisma.availabilityBlock.findMany({
       where: { roomId: { in: roomIds }, date: { gte: toDbDate(windowStart), lt: toDbDate(windowEnd) } },

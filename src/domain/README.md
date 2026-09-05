@@ -24,5 +24,7 @@ Everything here is unit-testable with Vitest without a running server.
 | 5 | `outbound/regenerate.ts` | persist `GeneratedFeed`; sync `FeedFingerprint.emittedToListingIds` | ✅ |
 | 5 | `reconcile/diff.ts` `protect` | suppressed-echo UIDs/ranges are never read as cancellations | ✅ |
 | 5 | `runFeedSync` echo pre-filter | drop our-namespace / emitted-range block events before resolution | ✅ |
+| 5 | `outbound/generate.ts` POOL branch | 2BR Suite outbound also blocks on room-contention alone (< `poolUnitsPerBooking` pool rooms free), not just its own bookings | ✅ |
+| 6 | `inventory.ts` | per-day sellable-room count (`AvailabilityBlock` reason `RESERVATION` only) + per-room occupancy breakdown for the property inventory view | ✅ |
 
 The web app (`src/app`) and worker (`src/worker`) are thin shells that call into here.
