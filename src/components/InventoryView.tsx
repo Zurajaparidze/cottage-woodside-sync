@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiFetch, Button, Card, Pill, cn } from "@/components/ui";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { apiFetch } from "@/components/ui";
+import { ChannelBadge, StatusBadge, Surface, cn } from "@/components/ds";
 
 type OccupancyCategory = "INDIVIDUAL" | "ENTIRE_LODGE" | "POOL_SUITE" | "MANUAL_BLOCK" | "IMPORTED_BLOCK" | "UNKNOWN";
 
@@ -41,12 +43,6 @@ const CATEGORY_LABEL: Record<OccupancyCategory, string> = {
   UNKNOWN: "Unknown hold — not counted",
 };
 
-function categoryTone(occ: OccupiedBy): string {
-  if (!occ.countsAsUnavailable) return "neutral"; // ambiguous imported/unknown hold
-  if (occ.category === "MANUAL_BLOCK") return "MANUAL";
-  return occ.source ?? "neutral"; // AIRBNB / BOOKING
-}
-
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (s: string, n: number) => {
   const d = new Date(s + "T00:00:00Z");
@@ -55,6 +51,18 @@ const addDays = (s: string, n: number) => {
 };
 const monthLabel = (y: number, m: number) =>
   new Date(Date.UTC(y, m, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+
+type CellTone = "free" | "partial" | "soldout";
+const CELL_TEXT: Record<CellTone, string> = {
+  free: "text-sage",
+  partial: "text-ochre",
+  soldout: "text-danger",
+};
+const CELL_DOT: Record<CellTone, string> = {
+  free: "bg-sage",
+  partial: "bg-ochre",
+  soldout: "bg-danger",
+};
 
 export function InventoryView() {
   const now = new Date();
@@ -67,8 +75,7 @@ export function InventoryView() {
 
   const gridStart = useMemo(() => {
     const first = new Date(Date.UTC(year, month, 1));
-    const back = first.getUTCDay(); // 0=Sun
-    return addDays(iso(first), -back);
+    return addDays(iso(first), -first.getUTCDay());
   }, [year, month]);
   const gridDays = useMemo(() => Array.from({ length: 42 }, (_, i) => addDays(gridStart, i)), [gridStart]);
 
@@ -77,8 +84,7 @@ export function InventoryView() {
     setErr(null);
     const qs = new URLSearchParams({ from: gridStart, to: addDays(gridStart, 42) });
     try {
-      const d = await apiFetch<InventoryData>(`/api/inventory?${qs}`);
-      setData(d);
+      setData(await apiFetch<InventoryData>(`/api/inventory?${qs}`));
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to load inventory");
     } finally {
@@ -107,45 +113,50 @@ export function InventoryView() {
   const selectedDay = selectedDate ? (dayByDate.get(selectedDate) ?? null) : null;
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-bold text-ink">Property inventory</h1>
-          <p className="mt-0.5 text-sm text-ink-muted">
-            Sellable rooms remaining per day, across every physical room. Click a day for the room-by-room breakdown.
+          <h1 className="font-display text-2xl font-medium text-ink">Inventory</h1>
+          <p className="mt-1 max-w-xl text-sm text-ink-muted">
+            Sellable rooms remaining per night, across all {totalRooms || "physical"} rooms. Tap a day for the
+            room-by-room breakdown.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => shift(-1)} aria-label="Previous month">
-            ‹
-          </Button>
-          <span className="min-w-[9rem] text-center font-display text-base font-bold text-ink">
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => shift(-1)}
+            aria-label="Previous month"
+            className="grid h-9 w-9 place-items-center rounded-xl border border-border bg-card text-ink-muted transition-colors hover:text-ink"
+          >
+            <ChevronLeft className="h-4 w-4" strokeWidth={2.25} />
+          </button>
+          <span className="min-w-[9.5rem] text-center font-display text-[15px] font-medium text-ink">
             {monthLabel(year, month)}
           </span>
-          <Button onClick={() => shift(1)} aria-label="Next month">
-            ›
-          </Button>
+          <button
+            onClick={() => shift(1)}
+            aria-label="Next month"
+            className="grid h-9 w-9 place-items-center rounded-xl border border-border bg-card text-ink-muted transition-colors hover:text-ink"
+          >
+            <ChevronRight className="h-4 w-4" strokeWidth={2.25} />
+          </button>
         </div>
       </header>
 
-      <div className="flex flex-wrap gap-3 text-xs text-ink-muted">
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-ok" /> all rooms free
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-warn" /> partially booked
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-crit" /> sold out
-        </span>
+      <div className="flex flex-wrap gap-4 text-xs text-ink-muted">
+        <Legend dot="bg-sage" label="All rooms free" />
+        <Legend dot="bg-ochre" label="Partially booked" />
+        <Legend dot="bg-danger" label="Sold out" />
       </div>
 
-      {err ? <p className="rounded-lg border border-crit/40 bg-crit/10 px-3 py-2 text-sm text-crit">{err}</p> : null}
+      {err ? (
+        <Surface className="border-danger/35 p-3 text-sm text-danger">{err}</Surface>
+      ) : null}
 
-      <Card className="overflow-hidden">
-        <div className="grid grid-cols-7 border-b border-line bg-[color:var(--snow)] text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+      <Surface className="overflow-hidden">
+        <div className="grid grid-cols-7 border-b border-border bg-surface-sunken/60 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-            <div key={d} className="px-2 py-1.5 text-center">
+            <div key={d} className="px-2 py-2 text-center">
               {d}
             </div>
           ))}
@@ -154,8 +165,14 @@ export function InventoryView() {
           {gridDays.map((day) => {
             const inMonth = new Date(day + "T00:00:00Z").getUTCMonth() === month;
             const info = dayByDate.get(day);
-            const tone = !info ? null : info.soldOut ? "crit" : info.availableCount === totalRooms ? "ok" : "warn";
-            const hoverSummary = info
+            const tone: CellTone | null = !info
+              ? null
+              : info.soldOut
+                ? "soldout"
+                : info.availableCount === totalRooms
+                  ? "free"
+                  : "partial";
+            const summary = info
               ? [
                   info.soldOut ? "Sold out" : `Available ${info.availableCount} room${info.availableCount === 1 ? "" : "s"}`,
                   ...info.rooms
@@ -167,34 +184,22 @@ export function InventoryView() {
               <button
                 key={day}
                 type="button"
-                onClick={() => setSelectedDate(day)}
-                title={hoverSummary}
+                onClick={() => setSelectedDate(selectedDate === day ? null : day)}
+                title={summary}
                 className={cn(
-                  "min-h-[86px] border-b border-r border-line p-1.5 text-left last:border-r-0 hover:bg-[color:var(--snow)]",
-                  !inMonth && "bg-[color:var(--snow)] text-ink-muted",
+                  "min-h-[92px] border-b border-r border-border p-2 text-left transition-colors last:border-r-0 hover:bg-surface-sunken/50",
+                  !inMonth && "bg-surface-sunken/40",
                   selectedDate === day && "ring-2 ring-inset ring-pine",
                 )}
               >
                 <div className="mb-1 flex items-center justify-between">
-                  <span className={cn("text-xs tabular", inMonth ? "text-ink" : "text-ink-muted")}>
+                  <span className={cn("text-xs tabular-nums", inMonth ? "text-ink" : "text-ink-subtle")}>
                     {Number(day.slice(-2))}
                   </span>
-                  {tone ? (
-                    <span
-                      className={cn(
-                        "h-1.5 w-1.5 rounded-full",
-                        tone === "ok" ? "bg-ok" : tone === "warn" ? "bg-warn" : "bg-crit",
-                      )}
-                    />
-                  ) : null}
+                  {tone ? <span className={cn("h-1.5 w-1.5 rounded-full", CELL_DOT[tone])} /> : null}
                 </div>
                 {info ? (
-                  <div
-                    className={cn(
-                      "text-[11px] font-semibold tabular",
-                      tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-crit",
-                    )}
-                  >
+                  <div className={cn("text-[11px] font-semibold tabular-nums", tone ? CELL_TEXT[tone] : "text-ink-muted")}>
                     {info.soldOut ? "Sold out" : `${info.availableCount} avail`}
                   </div>
                 ) : null}
@@ -202,7 +207,7 @@ export function InventoryView() {
             );
           })}
         </div>
-      </Card>
+      </Surface>
 
       {loading ? <p className="text-sm text-ink-muted">Loading…</p> : null}
 
@@ -213,49 +218,66 @@ export function InventoryView() {
   );
 }
 
-function DayBreakdown({
-  day,
-  totalRooms,
-  onClose,
-}: {
-  day: InventoryDay;
-  totalRooms: number;
-  onClose: () => void;
-}) {
-  const occupied = totalRooms - day.availableCount;
+function Legend({ dot, label }: { dot: string; label: string }) {
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between">
+    <span className="inline-flex items-center gap-1.5">
+      <span className={cn("h-2.5 w-2.5 rounded-sm", dot)} /> {label}
+    </span>
+  );
+}
+
+function RoomStatus({ occ }: { occ: OccupiedBy | null }) {
+  if (!occ) return <StatusBadge tone="healthy">Free</StatusBadge>;
+  if (!occ.countsAsUnavailable) {
+    return <StatusBadge tone="roadmap">{occ.category === "UNKNOWN" ? "Unknown hold" : "Imported hold"} · not counted</StatusBadge>;
+  }
+  if (occ.category === "MANUAL_BLOCK") return <StatusBadge tone="neutral" dot>Manual block</StatusBadge>;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className="hidden text-xs text-ink-subtle sm:inline">{CATEGORY_LABEL[occ.category]}</span>
+      <ChannelBadge channel={occ.source ?? "MANUAL"} />
+    </span>
+  );
+}
+
+function DayBreakdown({ day, totalRooms, onClose }: { day: InventoryDay; totalRooms: number; onClose: () => void }) {
+  const occupied = totalRooms - day.availableCount;
+  const dateLabel = new Date(`${day.date}T00:00:00`).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+  return (
+    <Surface className="overflow-hidden">
+      <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-3.5">
         <div>
-          <div className="font-display text-sm font-bold text-ink">{day.date}</div>
-          <div className="mt-0.5 text-sm text-ink-muted">
-            {day.soldOut ? "Sold out" : `Available ${day.availableCount} room${day.availableCount === 1 ? "" : "s"}`}{" "}
-            <span className="tabular">
-              ({occupied}/{totalRooms} occupied)
-            </span>
+          <div className="font-display text-[17px] font-medium text-ink">{dateLabel}</div>
+          <div className="mt-0.5 text-sm text-ink-muted tabular-nums">
+            {day.soldOut ? "Sold out" : `Available ${day.availableCount} room${day.availableCount === 1 ? "" : "s"}`} ·{" "}
+            {occupied}/{totalRooms} occupied
           </div>
         </div>
-        <button onClick={onClose} className="text-xs text-ink-muted hover:text-ink">
-          close
+        <button
+          onClick={onClose}
+          aria-label="Close"
+          className="grid h-7 w-7 place-items-center rounded-lg text-ink-subtle transition-colors hover:bg-surface-sunken hover:text-ink"
+        >
+          <X className="h-4 w-4" strokeWidth={2.25} />
         </button>
       </div>
-      <div className="mt-3 divide-y divide-line">
+      <ul className="divide-y divide-border">
         {day.rooms.map((r) => (
-          <div key={r.roomId} className="flex items-center justify-between gap-3 py-2 text-sm">
+          <li key={r.roomId} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm">
             <span className="font-medium text-ink">{r.roomName}</span>
-            {r.occupiedBy ? (
-              <span className="flex items-center gap-2 text-right">
-                {r.occupiedBy.listingName ? (
-                  <span className="text-xs text-ink-muted">{r.occupiedBy.listingName}</span>
-                ) : null}
-                <Pill tone={categoryTone(r.occupiedBy)}>{CATEGORY_LABEL[r.occupiedBy.category]}</Pill>
-              </span>
-            ) : (
-              <Pill tone="ok">free</Pill>
-            )}
-          </div>
+            <span className="flex items-center gap-2 text-right">
+              {r.occupiedBy?.listingName ? (
+                <span className="hidden text-xs text-ink-subtle md:inline">{r.occupiedBy.listingName}</span>
+              ) : null}
+              <RoomStatus occ={r.occupiedBy} />
+            </span>
+          </li>
         ))}
-      </div>
-    </Card>
+      </ul>
+    </Surface>
   );
 }

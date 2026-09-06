@@ -12,15 +12,17 @@ test("operator smoke: login → add listing → calendar → manual sync", async
   await expect(page).toHaveURL("/", { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "At a glance" })).toBeVisible({ timeout: 15_000 });
 
-  // --- add a listing via Settings ---
+  // --- add a listing via Settings › Channels ---
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Channels", exact: true }).click();
 
-  await page.getByRole("button", { name: "+ Add listing" }).click();
-  await page.getByLabel("Listing name").fill("E2E Smoke Listing");
-  await page.getByLabel("Import iCal URL").fill("https://www.airbnb.com/calendar/ical/e2e-smoke-token.ics");
-  await page.getByRole("button", { name: "Room 1", exact: true }).click();
-  await page.getByRole("button", { name: "Create" }).click();
+  await page.getByRole("button", { name: "Add listing" }).click();
+  const listingForm = page.getByRole("form", { name: "New listing" });
+  await listingForm.getByLabel("Listing name").fill("E2E Smoke Listing");
+  await listingForm.getByLabel("Import iCal URL").fill("https://www.airbnb.com/calendar/ical/e2e-smoke-token.ics");
+  await listingForm.getByRole("button", { name: "Room 1", exact: true }).click();
+  await listingForm.getByRole("button", { name: "Create" }).click();
 
   await expect(page.getByText("E2E Smoke Listing")).toBeVisible();
 

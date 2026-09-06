@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiFetch, Button, Card, Pill, cn } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { apiFetch } from "@/components/ui";
+import { ChannelBadge, StatusBadge, Surface, cn } from "@/components/ds";
 
 interface CalEvent {
   id: string;
@@ -63,17 +65,15 @@ const addDays = (s: string, n: number) => {
 };
 const monthLabel = (y: number, m: number) =>
   new Date(Date.UTC(y, m, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+const weekday = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
 
-const sourceTone = (s: string) => (s === "AIRBNB" ? "AIRBNB" : s === "BOOKING" ? "BOOKING" : "MANUAL");
 const platformShort = (s: string | null) => (s === "AIRBNB" ? "Airbnb" : s === "BOOKING" ? "Booking" : "manual");
 
-/** "Room 1 — Forest View & Fireplace" -> "R1"; falls back to the first word. */
 function shortRoom(name: string): string {
   const m = name.match(/Room\s*(\d+)/i);
   return m ? `R${m[1]}` : name.split(" ")[0]!;
 }
 
-/** One room's consolidated status label for a day, from the priority-resolved canonical row. */
 function statusLabel(occ: RoomOccupancy["occupiedBy"]): string {
   if (!occ) return "free";
   switch (occ.category) {
@@ -92,6 +92,108 @@ function statusLabel(occ: RoomOccupancy["occupiedBy"]): string {
   }
 }
 
+type CellTone = "free" | "partial" | "soldout";
+const cellText: Record<CellTone, string> = { free: "text-sage", partial: "text-ochre", soldout: "text-danger" };
+const toneOf = (inv: InventoryDay | undefined, total: number): CellTone | null =>
+  !inv ? null : inv.soldOut ? "soldout" : inv.availableCount === total ? "free" : "partial";
+
+/* ─────────────────────────── room row ─────────────────────────── */
+
+function RoomRow({
+  room,
+  ev,
+  onOpen,
+  dense = false,
+}: {
+  room: RoomOccupancy;
+  ev?: CalEvent;
+  onOpen: (ev: CalEvent) => void;
+  dense?: boolean;
+}) {
+  const occ = room.occupiedBy;
+  const reserved =
+    occ?.category === "INDIVIDUAL" || occ?.category === "ENTIRE_LODGE" || occ?.category === "POOL_SUITE";
+  const manual = occ?.category === "MANUAL_BLOCK";
+  const soft = !!occ && !occ.countsAsUnavailable;
+
+  const fill = reserved
+    ? occ!.source === "AIRBNB"
+      ? "bg-channel-airbnb/12"
+      : occ!.source === "BOOKING"
+        ? "bg-channel-booking/12"
+        : "bg-channel-manual/12"
+    : manual
+      ? "bg-channel-manual/14"
+      : "";
+  const dot = reserved
+    ? occ!.source === "AIRBNB"
+      ? "bg-channel-airbnb"
+      : occ!.source === "BOOKING"
+        ? "bg-channel-booking"
+        : "bg-channel-manual"
+    : manual
+      ? "bg-channel-manual"
+      : soft
+        ? "border border-ink-subtle bg-transparent"
+        : "bg-border";
+
+  const cls = cn(
+    "flex w-full items-center gap-1.5 truncate rounded text-left",
+    dense ? "px-1 py-px text-[9px] leading-[13px]" : "px-2 py-1.5 text-xs",
+    fill,
+    occ ? "text-ink" : "text-ink-subtle",
+    soft && "text-ink-subtle",
+  );
+  const body = (
+    <>
+      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
+      <span className="font-semibold">{shortRoom(room.roomName)}</span>
+      <span className="truncate">{statusLabel(occ)}</span>
+    </>
+  );
+  return ev ? (
+    <button
+      onClick={() => onOpen(ev)}
+      className={cn(cls, "transition-colors hover:brightness-95")}
+      title={`${room.roomName} · ${occ?.listingName ?? occ?.source ?? "free"}`}
+    >
+      {body}
+    </button>
+  ) : (
+    <div className={cls}>{body}</div>
+  );
+}
+
+/* ─────────────────────────── day content (shared) ─────────────────────────── */
+
+function DayRooms({
+  inv,
+  eventsById,
+  onOpen,
+  dense = false,
+}: {
+  inv: InventoryDay | undefined;
+  eventsById: Map<string, CalEvent>;
+  onOpen: (ev: CalEvent) => void;
+  dense?: boolean;
+}) {
+  return (
+    <div className={dense ? "space-y-px" : "space-y-1"}>
+      {(inv?.rooms ?? []).map((room) => (
+        <RoomRow
+          key={room.roomId}
+          room={room}
+          ev={room.occupiedBy?.reservationId ? eventsById.get(room.occupiedBy.reservationId) : undefined}
+          onOpen={onOpen}
+          dense={dense}
+        />
+      ))}
+    </div>
+  );
+}
+
+/* ─────────────────────────── main ─────────────────────────── */
+
 export function CalendarView() {
   const now = new Date();
   const [year, setYear] = useState(now.getUTCFullYear());
@@ -100,11 +202,12 @@ export function CalendarView() {
   const [inventory, setInventory] = useState<InventoryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<CalEvent | null>(null);
+  const [mobileDay, setMobileDay] = useState<string>(iso(now));
+  const stripRef = useRef<HTMLDivElement>(null);
 
   const gridStart = useMemo(() => {
     const first = new Date(Date.UTC(year, month, 1));
-    const back = first.getUTCDay(); // 0=Sun
-    return addDays(iso(first), -back);
+    return addDays(iso(first), -first.getUTCDay());
   }, [year, month]);
   const gridDays = useMemo(() => Array.from({ length: 42 }, (_, i) => addDays(gridStart, i)), [gridStart]);
 
@@ -138,7 +241,9 @@ export function CalendarView() {
   const groupSpread = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const ev of data?.events ?? []) {
-      (map.get(ev.sourceEventGroupId) ?? map.set(ev.sourceEventGroupId, new Set()).get(ev.sourceEventGroupId)!).add(ev.roomName);
+      (map.get(ev.sourceEventGroupId) ?? map.set(ev.sourceEventGroupId, new Set()).get(ev.sourceEventGroupId)!).add(
+        ev.roomName,
+      );
     }
     return map;
   }, [data]);
@@ -149,59 +254,64 @@ export function CalendarView() {
     setMonth(((m % 12) + 12) % 12);
     setSelected(null);
   }
+  // keep the mobile-selected day inside the visible grid when the month changes
+  useEffect(() => {
+    if (mobileDay < gridStart || mobileDay >= addDays(gridStart, 42)) setMobileDay(gridDays[7]!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gridStart]);
+
+  const mobileInv = inventoryByDay.get(mobileDay);
+
+  useEffect(() => {
+    stripRef.current
+      ?.querySelector<HTMLElement>(`[data-day="${mobileDay}"]`)
+      ?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [mobileDay]);
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl font-bold text-ink">Calendar</h1>
-          <p className="mt-0.5 text-sm text-ink-muted">
-            Every physical room&apos;s status per day, plus sellable rooms remaining.
+          <h1 className="font-display text-2xl font-medium text-ink">Calendar</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Every physical room&apos;s status per night, plus sellable rooms remaining.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => shift(-1)} aria-label="Previous month">
-            ‹
-          </Button>
-          <span className="min-w-[9rem] text-center font-display text-base font-bold text-ink">
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => shift(-1)}
+            aria-label="Previous month"
+            className="grid h-9 w-9 place-items-center rounded-xl border border-border bg-card text-ink-muted transition-colors hover:text-ink"
+          >
+            <ChevronLeft className="h-4 w-4" strokeWidth={2.25} />
+          </button>
+          <span className="min-w-[9.5rem] text-center font-display text-[15px] font-medium text-ink">
             {monthLabel(year, month)}
           </span>
-          <Button onClick={() => shift(1)} aria-label="Next month">
-            ›
-          </Button>
+          <button
+            onClick={() => shift(1)}
+            aria-label="Next month"
+            className="grid h-9 w-9 place-items-center rounded-xl border border-border bg-card text-ink-muted transition-colors hover:text-ink"
+          >
+            <ChevronRight className="h-4 w-4" strokeWidth={2.25} />
+          </button>
         </div>
       </header>
 
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-muted">
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-airbnb" /> Airbnb reservation
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-booking" /> Booking.com reservation
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2.5 w-2.5 rounded-sm bg-manual" /> manual block
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="h-1.5 w-1.5 rounded-full bg-line" /> imported hold — shown, but not counted against availability
-        </span>
-        <span className="ml-auto inline-flex items-center gap-3">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-sm bg-ok" /> all free
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-sm bg-warn" /> partial
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-sm bg-crit" /> sold out
-          </span>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-muted">
+        <Legend swatch="bg-channel-airbnb" label="Airbnb reservation" />
+        <Legend swatch="bg-channel-booking" label="Booking.com reservation" />
+        <Legend swatch="bg-channel-manual" label="Manual block" />
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full border border-ink-subtle" /> Imported hold — shown, not counted
         </span>
       </div>
 
-      <Card className="overflow-hidden">
-        <div className="grid grid-cols-7 border-b border-line bg-[color:var(--snow)] text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+      {/* ── Desktop: month grid ── */}
+      <Surface className="hidden overflow-hidden lg:block">
+        <div className="grid grid-cols-7 border-b border-border bg-surface-sunken/60 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-            <div key={d} className="px-2 py-1.5 text-center">
+            <div key={d} className="px-2 py-2 text-center">
               {d}
             </div>
           ))}
@@ -210,83 +320,89 @@ export function CalendarView() {
           {gridDays.map((day) => {
             const inMonth = new Date(day + "T00:00:00Z").getUTCMonth() === month;
             const inv = inventoryByDay.get(day);
-            const tone = !inv ? null : inv.soldOut ? "crit" : inv.availableCount === totalRooms ? "ok" : "warn";
+            const tone = toneOf(inv, totalRooms);
             return (
               <div
                 key={day}
                 className={cn(
-                  "min-h-[124px] border-b border-r border-line p-1.5 last:border-r-0",
-                  !inMonth && "bg-[color:var(--snow)]",
+                  "min-h-[128px] border-b border-r border-border p-1.5 last:border-r-0",
+                  !inMonth && "bg-surface-sunken/40",
                 )}
               >
-                <div className="mb-0.5 flex items-center justify-between">
-                  <span className={cn("text-xs tabular", inMonth ? "text-ink" : "text-ink-muted")}>
+                <div className="mb-1 flex items-center justify-between px-0.5">
+                  <span className={cn("text-xs tabular-nums", inMonth ? "text-ink" : "text-ink-subtle")}>
                     {Number(day.slice(-2))}
                   </span>
                   {inv ? (
-                    <span
-                      className={cn(
-                        "text-[10px] font-semibold tabular",
-                        tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-crit",
-                      )}
-                    >
+                    <span className={cn("text-[10px] font-semibold tabular-nums", tone ? cellText[tone] : "text-ink-muted")}>
                       {inv.soldOut ? "Sold out" : `${inv.availableCount} avail`}
                     </span>
                   ) : null}
                 </div>
-                <div className="space-y-px">
-                  {(inv?.rooms ?? []).map((room) => {
-                    const occ = room.occupiedBy;
-                    const ev = occ?.reservationId ? eventsById.get(occ.reservationId) : undefined;
-                    const isReserved =
-                      occ?.category === "INDIVIDUAL" || occ?.category === "ENTIRE_LODGE" || occ?.category === "POOL_SUITE";
-                    const soft = occ?.category === "IMPORTED_BLOCK" || occ?.category === "UNKNOWN";
-                    const body = (
-                      <>
-                        <span className={cn("font-semibold", occ ? "" : "text-ink-muted")}>{shortRoom(room.roomName)}</span>{" "}
-                        {statusLabel(occ)}
-                      </>
-                    );
-                    const base = "block w-full truncate rounded-sm px-1 py-px text-left text-[9px] leading-[13px]";
-                    if (!occ) {
-                      return (
-                        <div key={room.roomId} className={cn(base, "text-ink-muted")}>
-                          {body}
-                        </div>
-                      );
-                    }
-                    const filled = isReserved
-                      ? occ.source === "AIRBNB"
-                        ? "bg-airbnb text-white"
-                        : occ.source === "BOOKING"
-                          ? "bg-booking text-white"
-                          : "bg-manual text-white"
-                      : occ.category === "MANUAL_BLOCK"
-                        ? "bg-manual text-white"
-                        : "text-ink-muted";
-                    return ev ? (
-                      <button
-                        key={room.roomId}
-                        onClick={() => setSelected(ev)}
-                        className={cn(base, "font-medium", filled)}
-                        title={`${room.roomName} · ${occ.listingName ?? occ.source ?? occ.category}`}
-                      >
-                        {soft ? <span className="mr-0.5 inline-block h-1 w-1 rounded-full bg-line align-middle" /> : null}
-                        {body}
-                      </button>
-                    ) : (
-                      <div key={room.roomId} className={cn(base, filled)}>
-                        {soft ? <span className="mr-0.5 inline-block h-1 w-1 rounded-full bg-line align-middle" /> : null}
-                        {body}
-                      </div>
-                    );
-                  })}
-                </div>
+                <DayRooms inv={inv} eventsById={eventsById} onOpen={setSelected} dense />
               </div>
             );
           })}
         </div>
-      </Card>
+      </Surface>
+
+      {/* ── Mobile: horizontal date strip + selected day ── */}
+      <div className="lg:hidden">
+        <div
+          ref={stripRef}
+          className="-mx-4 flex snap-x gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {gridDays.map((day) => {
+            const inv = inventoryByDay.get(day);
+            const tone = toneOf(inv, totalRooms);
+            const active = day === mobileDay;
+            return (
+              <button
+                key={day}
+                data-day={day}
+                onClick={() => setMobileDay(day)}
+                className={cn(
+                  "flex min-w-[58px] shrink-0 snap-start flex-col items-center gap-0.5 rounded-xl border px-2 py-2 transition-colors",
+                  active ? "border-pine bg-pine text-cream" : "border-border bg-card text-ink",
+                )}
+              >
+                <span className={cn("text-[10px] uppercase", active ? "text-cream-muted" : "text-ink-subtle")}>
+                  {weekday(day)}
+                </span>
+                <span className="font-display text-base font-medium tabular-nums">{Number(day.slice(-2))}</span>
+                <span
+                  className={cn(
+                    "text-[10px] font-semibold tabular-nums",
+                    active ? "text-cream" : tone ? cellText[tone] : "text-ink-subtle",
+                  )}
+                >
+                  {inv ? (inv.soldOut ? "0" : inv.availableCount) : "·"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <Surface className="mt-3 overflow-hidden">
+          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+            <div className="font-display text-[15px] font-medium text-ink">
+              {new Date(`${mobileDay}T00:00:00`).toLocaleDateString("en-GB", {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+              })}
+            </div>
+            {mobileInv ? (
+              <StatusBadge tone={mobileInv.soldOut ? "critical" : mobileInv.availableCount === totalRooms ? "healthy" : "highlight"} size="sm">
+                {mobileInv.soldOut ? "Sold out" : `${mobileInv.availableCount} / ${totalRooms} free`}
+              </StatusBadge>
+            ) : null}
+          </div>
+          <div className="p-3">
+            <DayRooms inv={mobileInv} eventsById={eventsById} onOpen={setSelected} />
+          </div>
+        </Surface>
+      </div>
 
       {loading ? <p className="text-sm text-ink-muted">Loading…</p> : null}
 
@@ -305,6 +421,16 @@ export function CalendarView() {
     </div>
   );
 }
+
+function Legend({ swatch, label }: { swatch: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={cn("h-2.5 w-2.5 rounded-sm", swatch)} /> {label}
+    </span>
+  );
+}
+
+/* ─────────────────────────── event detail (bottom sheet on mobile) ─────────────────────────── */
 
 function EventDetail({
   ev,
@@ -340,81 +466,106 @@ function EventDetail({
   }
 
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between">
-        <div className="font-display text-sm font-bold text-ink">{ev.summary || ev.listingName || ev.source}</div>
-        <button onClick={onClose} className="text-xs text-ink-muted hover:text-ink">
-          close
-        </button>
-      </div>
-      <dl className="mt-3 grid grid-cols-[8rem_1fr] gap-y-1 text-sm">
-        <dt className="text-ink-muted">Source</dt>
-        <dd>
-          <Pill tone={sourceTone(ev.source)}>{ev.source}</Pill> {ev.listingName ?? ""}
-        </dd>
-        <dt className="text-ink-muted">Room</dt>
-        <dd>{ev.roomName}</dd>
-        <dt className="text-ink-muted">Dates</dt>
-        <dd className="tabular">
-          {ev.startDate} → {ev.endDate} <span className="text-ink-muted">(checkout day free)</span>
-        </dd>
-        <dt className="text-ink-muted">Status</dt>
-        <dd>{ev.status}{ev.allocationStatus !== "NOT_APPLICABLE" ? ` · alloc ${ev.allocationStatus.toLowerCase()}` : ""}</dd>
-        <dt className="text-ink-muted">UID</dt>
-        <dd className="break-all font-mono text-xs">{ev.externalUid}</dd>
-        <dt className="text-ink-muted">iCal modified</dt>
-        <dd className="text-xs">{ev.icalLastModifiedAt ?? "—"}</dd>
-        <dt className="text-ink-muted">First seen</dt>
-        <dd className="text-xs">{new Date(ev.firstSeenAt).toLocaleString()}</dd>
-        <dt className="text-ink-muted">Last seen</dt>
-        <dd className="text-xs">{new Date(ev.lastSeenAt).toLocaleString()}</dd>
-      </dl>
-      <p className="mt-3 text-xs text-ink-muted">
-        Neither Airbnb nor Booking.com include the guest&apos;s name in their calendar export — this is all either
-        platform exposes.
-      </p>
-
-      {spread.length > 1 ? (
-        <p className="mt-3 rounded-lg bg-[color:var(--snow)] px-3 py-2 text-xs text-ink">
-          This booking blocks {spread.length} rooms: <b>{spread.join(", ")}</b>
-        </p>
-      ) : null}
-
-      {ev.pooledAllocationId ? (
-        <div className="mt-3 rounded-lg border border-line p-3">
-          <div className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Reassign suite rooms</div>
-          <p className="mt-1 text-xs text-ink-muted">
-            Pick the exact rooms this 2-Bedroom Suite booking occupies. Confirming locks the assignment.
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {candidateRooms.map((r) => {
-              const on = picked.includes(r.id);
-              return (
-                <button
-                  key={r.id}
-                  onClick={() => setPicked(on ? picked.filter((x) => x !== r.id) : [...picked, r.id])}
-                  className={cn(
-                    "rounded-lg border px-2 py-1 text-xs",
-                    on ? "border-pine bg-pine/10 text-pine" : "border-line text-ink-muted hover:border-ink-muted",
-                  )}
-                >
-                  {r.name.split(" — ")[0]}
-                </button>
-              );
-            })}
+    <div
+      className="fixed inset-0 z-50 flex items-end bg-charcoal/40 lg:static lg:z-auto lg:mt-4 lg:block lg:bg-transparent"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <Surface className="max-h-[85vh] w-full overflow-y-auto rounded-b-none rounded-t-3xl lg:max-h-none lg:rounded-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-3.5">
+          <div className="font-display text-[17px] font-medium text-ink">
+            {ev.summary || ev.listingName || ev.source}
           </div>
-          {err ? <p className="mt-2 text-xs text-crit">{err}</p> : null}
-          <Button
-            variant="primary"
-            className="mt-2"
-            loading={pending}
-            disabled={picked.length === 0}
-            onClick={reassign}
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-ink-subtle transition-colors hover:bg-surface-sunken hover:text-ink"
           >
-            Confirm rooms
-          </Button>
+            <X className="h-4 w-4" strokeWidth={2.25} />
+          </button>
         </div>
-      ) : null}
-    </Card>
+        <div className="p-5">
+          <dl className="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+            <dt className="text-ink-subtle">Source</dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <ChannelBadge channel={ev.source} />
+              {ev.listingName ? <span className="text-ink-muted">{ev.listingName}</span> : null}
+            </dd>
+            <dt className="text-ink-subtle">Room</dt>
+            <dd className="text-ink">{ev.roomName}</dd>
+            <dt className="text-ink-subtle">Dates</dt>
+            <dd className="tabular-nums text-ink">
+              {ev.startDate} → {ev.endDate} <span className="text-ink-subtle">(checkout free)</span>
+            </dd>
+            <dt className="text-ink-subtle">Status</dt>
+            <dd className="text-ink">
+              {ev.status}
+              {ev.allocationStatus !== "NOT_APPLICABLE" ? ` · alloc ${ev.allocationStatus.toLowerCase()}` : ""}
+            </dd>
+            <dt className="text-ink-subtle">UID</dt>
+            <dd className="break-all font-mono text-xs text-ink-muted">{ev.externalUid}</dd>
+            <dt className="text-ink-subtle">iCal modified</dt>
+            <dd className="text-xs text-ink-muted">{ev.icalLastModifiedAt ?? "—"}</dd>
+            <dt className="text-ink-subtle">First seen</dt>
+            <dd className="text-xs text-ink-muted">{new Date(ev.firstSeenAt).toLocaleString()}</dd>
+            <dt className="text-ink-subtle">Last seen</dt>
+            <dd className="text-xs text-ink-muted">{new Date(ev.lastSeenAt).toLocaleString()}</dd>
+          </dl>
+
+          <p className="mt-4 text-xs text-ink-subtle">
+            Neither Airbnb nor Booking.com include the guest&apos;s name in their calendar export — this is all either
+            platform exposes.
+          </p>
+
+          {spread.length > 1 ? (
+            <p className="mt-3 rounded-xl bg-surface-sunken/70 px-3 py-2 text-xs text-ink">
+              This booking blocks {spread.length} rooms: <b>{spread.join(", ")}</b>
+            </p>
+          ) : null}
+
+          {ev.pooledAllocationId ? (
+            <div className="mt-4 rounded-xl border border-border p-3.5">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+                Reassign suite rooms
+              </div>
+              <p className="mt-1 text-xs text-ink-muted">
+                Pick the exact rooms this 2-Bedroom Suite booking occupies. Confirming locks the assignment.
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {candidateRooms.map((r) => {
+                  const on = picked.includes(r.id);
+                  return (
+                    <button
+                      key={r.id}
+                      onClick={() => setPicked(on ? picked.filter((x) => x !== r.id) : [...picked, r.id])}
+                      className={cn(
+                        "rounded-lg border px-2.5 py-1 text-xs transition-colors",
+                        on
+                          ? "border-pine bg-pine/10 text-pine"
+                          : "border-border text-ink-muted hover:border-ink-subtle",
+                      )}
+                    >
+                      {r.name.split(" — ")[0]}
+                    </button>
+                  );
+                })}
+              </div>
+              {err ? <p className="mt-2 text-xs text-danger">{err}</p> : null}
+              <button
+                onClick={reassign}
+                disabled={pending || picked.length === 0}
+                className={cn(
+                  "mt-3 inline-flex items-center gap-1.5 rounded-xl bg-pine px-3.5 py-2 text-xs font-semibold text-cream transition-colors hover:bg-pine-hover",
+                  (pending || picked.length === 0) && "opacity-50",
+                )}
+              >
+                Confirm rooms
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </Surface>
+    </div>
   );
 }

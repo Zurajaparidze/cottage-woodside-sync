@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { apiFetch, Button, Card, CardHead, Field, Pill, cn, inputCls, timeAgo } from "@/components/ui";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Check, ChevronDown, Copy, Plus, RotateCw, Trash2 } from "lucide-react";
+import { apiFetch, timeAgo } from "@/components/ui";
+import { ChannelBadge, SectionHeading, StatusBadge, Surface, cn } from "@/components/ds";
 
 interface Room {
   id: string;
@@ -24,10 +26,41 @@ interface Listing {
   feed: { lastSuccessAt: string | null; lastError: string | null } | null;
   outbound: { generatedAt: string | null; rangeCount: number } | null;
 }
-type Tab = "listings" | "rooms" | "property";
+type Tab = "property" | "rooms" | "channels" | "sync";
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: "property", label: "Property" },
+  { key: "rooms", label: "Rooms" },
+  { key: "channels", label: "Channels" },
+  { key: "sync", label: "Sync" },
+];
+
+const field = "w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-pine";
+const btnGhost =
+  "inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink disabled:opacity-50";
+const btnPrimary =
+  "inline-flex items-center gap-1.5 rounded-xl bg-pine px-3.5 py-2 text-xs font-semibold text-cream transition-colors hover:bg-pine-hover disabled:opacity-50";
+const btnDanger =
+  "inline-flex items-center gap-1.5 rounded-xl border border-danger/40 px-3 py-2 text-xs font-semibold text-danger transition-colors hover:bg-danger/10 disabled:opacity-50";
+
+function Label({ children, hint, htmlFor }: { children: ReactNode; hint?: ReactNode; htmlFor?: string }) {
+  const inner = (
+    <>
+      <span className="block text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">{children}</span>
+      {hint ? <span className="mt-0.5 block text-xs text-ink-muted">{hint}</span> : null}
+    </>
+  );
+  return htmlFor ? (
+    <label htmlFor={htmlFor} className="mb-1.5 block">
+      {inner}
+    </label>
+  ) : (
+    <div className="mb-1.5 block">{inner}</div>
+  );
+}
 
 export function SettingsView() {
-  const [tab, setTab] = useState<Tab>("listings");
+  const [tab, setTab] = useState<Tab>("property");
   const [rooms, setRooms] = useState<Room[]>([]);
   const [listings, setListings] = useState<Listing[]>([]);
   const [config, setConfig] = useState<Record<string, unknown> | null>(null);
@@ -48,40 +81,48 @@ export function SettingsView() {
   }, [load]);
 
   return (
-    <div className="space-y-4">
-      <h1 className="font-display text-xl font-bold text-ink">Settings</h1>
-      <div className="flex gap-1 border-b border-line">
-        {(["listings", "rooms", "property"] as Tab[]).map((t) => (
+    <div className="space-y-6">
+      <header>
+        <h1 className="font-display text-2xl font-medium text-ink">Settings</h1>
+        <p className="mt-1 text-sm text-ink-muted">Property details, rooms, channel connections, and sync behaviour.</p>
+      </header>
+
+      <div className="flex gap-1 overflow-x-auto border-b border-border">
+        {TABS.map((t) => (
           <button
-            key={t}
-            onClick={() => setTab(t)}
+            key={t.key}
+            onClick={() => setTab(t.key)}
             className={cn(
-              "px-3 py-2 text-sm capitalize",
-              tab === t ? "border-b-2 border-pine font-semibold text-pine" : "text-ink-muted hover:text-ink",
+              "relative whitespace-nowrap px-3.5 py-2.5 text-sm transition-colors",
+              tab === t.key ? "font-semibold text-pine" : "text-ink-muted hover:text-ink",
             )}
           >
-            {t}
+            {t.label}
+            {tab === t.key ? <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-pine" /> : null}
           </button>
         ))}
       </div>
 
-      {tab === "listings" ? (
-        <div className="space-y-3">
+      {tab === "property" && config ? <PropertySection config={config} onChanged={load} /> : null}
+      {tab === "rooms" ? <RoomsPanel rooms={rooms} onChanged={load} /> : null}
+      {tab === "channels" ? (
+        <div className="space-y-4">
+          <SectionHeading
+            title="Channel connections"
+            hint={`${listings.length} listing${listings.length === 1 ? "" : "s"} — import URLs are stored encrypted and never shown in full`}
+          />
           {listings.map((l) => (
             <ListingCard key={l.id} listing={l} rooms={rooms} onChanged={load} />
           ))}
           <AddListing rooms={rooms} onChanged={load} />
         </div>
       ) : null}
-
-      {tab === "rooms" ? <RoomsPanel rooms={rooms} onChanged={load} /> : null}
-
-      {tab === "property" && config ? <PropertyPanel config={config} onChanged={load} /> : null}
+      {tab === "sync" && config ? <SyncSection config={config} onChanged={load} /> : null}
     </div>
   );
 }
 
-/* ---------------- listings ---------------- */
+/* ---------------- channels ---------------- */
 
 function ListingCard({ listing, rooms, onChanged }: { listing: Listing; rooms: Room[]; onChanged: () => void }) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -91,6 +132,7 @@ function ListingCard({ listing, rooms, onChanged }: { listing: Listing; rooms: R
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [raw, setRaw] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   async function patch(body: Record<string, unknown>, key: string) {
     setBusy(key);
@@ -119,34 +161,46 @@ function ListingCard({ listing, rooms, onChanged }: { listing: Listing; rooms: R
     }
   }
 
+  const mappingChanged =
+    JSON.stringify([...roomIds].sort()) !== JSON.stringify(listing.rooms.map((r) => r.id).sort());
+
   return (
-    <Card>
-      <CardHead
-        title={
-          <span className="flex items-center gap-2">
-            <Pill tone={listing.platform}>{listing.platform}</Pill>
-            {listing.listingName}
-            {listing.allocationMode === "POOL" ? <Pill tone="pine">pool ×{listing.poolUnitsPerBooking}</Pill> : null}
-          </span>
-        }
-        sub={
-          listing.feed?.lastError
-            ? `error: ${listing.feed.lastError}`
-            : `last ok ${timeAgo(listing.feed?.lastSuccessAt)} · outbound ${listing.outbound?.rangeCount ?? 0} range(s)`
-        }
-        right={
-          <label className="flex items-center gap-1.5 text-xs text-ink-muted">
-            <input
-              type="checkbox"
-              checked={listing.isActive}
-              onChange={(e) => patch({ isActive: e.target.checked }, "active")}
-            />
-            active
-          </label>
-        }
-      />
-      <div className="space-y-3 p-4">
-        <Field as="div" label="Mapped rooms" hint={listing.allocationMode === "POOL" ? "candidate pool for the flexible allocation" : undefined}>
+    <Surface className={cn("overflow-hidden", !listing.isActive && "opacity-70")}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <ChannelBadge channel={listing.platform} />
+          <span className="font-display text-[15px] font-medium text-ink">{listing.listingName}</span>
+          {listing.allocationMode === "POOL" ? (
+            <StatusBadge tone="info" size="sm">
+              pool ×{listing.poolUnitsPerBooking}
+            </StatusBadge>
+          ) : null}
+          {listing.feed?.lastError ? (
+            <StatusBadge tone="critical" size="sm">
+              {listing.feed.lastError}
+            </StatusBadge>
+          ) : (
+            <span className="text-xs text-ink-subtle">
+              last ok {timeAgo(listing.feed?.lastSuccessAt)} · outbound {listing.outbound?.rangeCount ?? 0} range(s)
+            </span>
+          )}
+        </div>
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-muted">
+          <input
+            type="checkbox"
+            className="accent-pine"
+            checked={listing.isActive}
+            onChange={(e) => patch({ isActive: e.target.checked }, "active")}
+          />
+          Active
+        </label>
+      </div>
+
+      <div className="space-y-4 p-5">
+        <div>
+          <Label hint={listing.allocationMode === "POOL" ? "Candidate pool for the flexible allocation" : undefined}>
+            Mapped rooms
+          </Label>
           <div className="flex flex-wrap gap-1.5">
             {rooms.map((r) => {
               const on = roomIds.includes(r.id);
@@ -155,8 +209,8 @@ function ListingCard({ listing, rooms, onChanged }: { listing: Listing; rooms: R
                   key={r.id}
                   onClick={() => setRoomIds(on ? roomIds.filter((x) => x !== r.id) : [...roomIds, r.id])}
                   className={cn(
-                    "rounded-lg border px-2 py-1 text-xs",
-                    on ? "border-pine bg-pine/10 text-pine" : "border-line text-ink-muted hover:border-ink-muted",
+                    "rounded-lg border px-2.5 py-1 text-xs transition-colors",
+                    on ? "border-pine bg-pine/10 text-pine" : "border-border text-ink-muted hover:border-ink-subtle",
                   )}
                 >
                   {r.name.split(" — ")[0]}
@@ -164,64 +218,70 @@ function ListingCard({ listing, rooms, onChanged }: { listing: Listing; rooms: R
               );
             })}
           </div>
-          {JSON.stringify([...roomIds].sort()) !== JSON.stringify(listing.rooms.map((r) => r.id).sort()) ? (
-            <Button
-              className="mt-2"
-              loading={busy === "rooms"}
-              disabled={roomIds.length === 0}
+          {mappingChanged ? (
+            <button
+              className={cn(btnGhost, "mt-2")}
+              disabled={busy === "rooms" || roomIds.length === 0}
               onClick={() => patch({ roomIds }, "rooms")}
             >
               Save room mapping
-            </Button>
+            </button>
           ) : null}
-        </Field>
+        </div>
 
-        <Field label="Import iCal URL" hint="stored encrypted; never shown in full. Paste a new URL to replace it.">
+        <div>
+          <Label hint="Stored encrypted; never shown in full. Paste a new URL to replace it.">Import iCal URL</Label>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <input className={cn(inputCls, "font-mono text-xs")} value={listing.urlHint} readOnly />
+            <input className={cn(field, "font-mono text-xs")} value={listing.urlHint} readOnly />
             <input
-              className={cn(inputCls, "sm:max-w-xs")}
+              className={cn(field, "sm:max-w-xs")}
               placeholder="https://…/new.ics"
               value={newUrl}
               onChange={(e) => setNewUrl(e.target.value)}
             />
-            <Button loading={busy === "url"} disabled={!newUrl} onClick={() => patch({ icalImportUrl: newUrl }, "url")}>
+            <button className={btnGhost} disabled={!newUrl || busy === "url"} onClick={() => patch({ icalImportUrl: newUrl }, "url")}>
               Replace
-            </Button>
+            </button>
           </div>
-        </Field>
+        </div>
 
-        <Field label="Outbound feed URL" hint="give this to the platform. Rotating invalidates the old URL.">
+        <div>
+          <Label hint="Give this to the platform. Rotating invalidates the old URL immediately.">Outbound feed URL</Label>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <input className={cn(inputCls, "font-mono text-xs")} value={feedUrl} readOnly />
-            <Button onClick={() => navigator.clipboard?.writeText(feedUrl)}>Copy</Button>
-            <Button
-              variant="danger"
-              loading={busy === "rotate"}
-              onClick={() => patch({ rotateToken: true }, "rotate")}
+            <input className={cn(field, "font-mono text-xs")} value={feedUrl} readOnly />
+            <button
+              className={btnGhost}
+              onClick={() => {
+                navigator.clipboard?.writeText(feedUrl);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
             >
+              {copied ? <Check className="h-3.5 w-3.5 text-sage" strokeWidth={2.5} /> : <Copy className="h-3.5 w-3.5" strokeWidth={2.5} />}
+              {copied ? "Copied" : "Copy"}
+            </button>
+            <button className={btnDanger} disabled={busy === "rotate"} onClick={() => patch({ rotateToken: true }, "rotate")}>
+              <RotateCw className="h-3.5 w-3.5" strokeWidth={2.5} />
               Rotate token
-            </Button>
+            </button>
           </div>
-        </Field>
+        </div>
 
-        {err ? <p className="text-xs text-crit">{err}</p> : null}
+        {err ? <p className="text-xs text-danger">{err}</p> : null}
 
-        <div className="flex items-center gap-2">
-          <Button loading={busy === "raw"} onClick={viewRaw}>
-            View raw source feed
-          </Button>
+        <div>
+          <button className={btnGhost} disabled={busy === "raw"} onClick={raw !== null ? () => setRaw(null) : viewRaw}>
+            <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", raw !== null && "rotate-180")} strokeWidth={2.5} />
+            {raw !== null ? "Hide raw source feed" : "View raw source feed"}
+          </button>
           {raw !== null ? (
-            <Button onClick={() => setRaw(null)}>Hide</Button>
+            <pre className="mt-2 max-h-80 overflow-auto rounded-xl border border-border bg-surface-sunken/70 p-3 text-[11px] leading-relaxed text-ink">
+              {raw}
+            </pre>
           ) : null}
         </div>
-        {raw !== null ? (
-          <pre className="max-h-80 overflow-auto rounded-lg border border-line bg-[color:var(--snow)] p-3 text-[11px] leading-relaxed">
-            {raw}
-          </pre>
-        ) : null}
       </div>
-    </Card>
+    </Surface>
   );
 }
 
@@ -264,69 +324,76 @@ function AddListing({ rooms, onChanged }: { rooms: Room[]; onChanged: () => void
 
   if (!open)
     return (
-      <Button variant="primary" onClick={() => setOpen(true)}>
-        + Add listing
-      </Button>
+      <button className={btnPrimary} onClick={() => setOpen(true)}>
+        <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+        Add listing
+      </button>
     );
 
   return (
-    <Card className="p-4">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Platform">
-          <select
-            className={inputCls}
-            value={form.platform}
-            onChange={(e) => setForm({ ...form, platform: e.target.value })}
-          >
+    <Surface className="p-5">
+     <form aria-label="New listing" onSubmit={(e) => e.preventDefault()}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <Label>Platform</Label>
+          <select className={field} value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })}>
             <option value="AIRBNB">Airbnb</option>
             <option value="BOOKING">Booking.com</option>
           </select>
-        </Field>
-        <Field label="Kind">
-          <select className={inputCls} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+        </div>
+        <div>
+          <Label>Kind</Label>
+          <select className={field} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
             <option value="AIRBNB_INDIVIDUAL">Airbnb individual</option>
             <option value="AIRBNB_COMBINED">Airbnb combined</option>
             <option value="BOOKING_ROOMTYPE">Booking room-type</option>
           </select>
-        </Field>
-        <Field label="Listing name">
+        </div>
+        <div>
+          <Label htmlFor="al-listing-name">Listing name</Label>
           <input
-            className={inputCls}
+            id="al-listing-name"
+            className={field}
             value={form.listingName}
             onChange={(e) => setForm({ ...form, listingName: e.target.value })}
           />
-        </Field>
-        <Field label="Allocation">
+        </div>
+        <div>
+          <Label>Allocation</Label>
           <select
-            className={inputCls}
+            className={field}
             value={form.allocationMode}
             onChange={(e) => setForm({ ...form, allocationMode: e.target.value })}
           >
             <option value="FIXED">Fixed</option>
             <option value="POOL">Pool</option>
           </select>
-        </Field>
+        </div>
         {form.allocationMode === "POOL" ? (
-          <Field label="Rooms per booking">
+          <div>
+            <Label>Rooms per booking</Label>
             <input
               type="number"
               min={1}
-              className={inputCls}
+              className={field}
               value={form.poolUnitsPerBooking}
               onChange={(e) => setForm({ ...form, poolUnitsPerBooking: Number(e.target.value) })}
             />
-          </Field>
+          </div>
         ) : null}
-        <Field label="Import iCal URL">
+        <div>
+          <Label htmlFor="al-ical-url">Import iCal URL</Label>
           <input
-            className={inputCls}
+            id="al-ical-url"
+            className={field}
             placeholder="https://…"
             value={form.icalImportUrl}
             onChange={(e) => setForm({ ...form, icalImportUrl: e.target.value })}
           />
-        </Field>
+        </div>
       </div>
-      <Field as="div" label={form.allocationMode === "POOL" ? "Candidate pool rooms" : "Mapped rooms"}>
+      <div className="mt-4">
+        <Label>{form.allocationMode === "POOL" ? "Candidate pool rooms" : "Mapped rooms"}</Label>
         <div className="flex flex-wrap gap-1.5">
           {rooms.map((r) => {
             const on = roomIds.includes(r.id);
@@ -335,8 +402,8 @@ function AddListing({ rooms, onChanged }: { rooms: Room[]; onChanged: () => void
                 key={r.id}
                 onClick={() => setRoomIds(on ? roomIds.filter((x) => x !== r.id) : [...roomIds, r.id])}
                 className={cn(
-                  "rounded-lg border px-2 py-1 text-xs",
-                  on ? "border-pine bg-pine/10 text-pine" : "border-line text-ink-muted",
+                  "rounded-lg border px-2.5 py-1 text-xs transition-colors",
+                  on ? "border-pine bg-pine/10 text-pine" : "border-border text-ink-muted hover:border-ink-subtle",
                 )}
               >
                 {r.name.split(" — ")[0]}
@@ -344,15 +411,22 @@ function AddListing({ rooms, onChanged }: { rooms: Room[]; onChanged: () => void
             );
           })}
         </div>
-      </Field>
-      {err ? <p className="mt-2 text-xs text-crit">{err}</p> : null}
-      <div className="mt-3 flex gap-2">
-        <Button variant="primary" loading={busy} disabled={!form.listingName || !form.icalImportUrl || roomIds.length === 0} onClick={create}>
-          Create
-        </Button>
-        <Button onClick={() => setOpen(false)}>Cancel</Button>
       </div>
-    </Card>
+      {err ? <p className="mt-2 text-xs text-danger">{err}</p> : null}
+      <div className="mt-4 flex gap-2">
+        <button
+          className={btnPrimary}
+          disabled={busy || !form.listingName || !form.icalImportUrl || roomIds.length === 0}
+          onClick={create}
+        >
+          Create
+        </button>
+        <button className={btnGhost} onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+     </form>
+    </Surface>
   );
 }
 
@@ -386,48 +460,55 @@ function RoomsPanel({ rooms, onChanged }: { rooms: Room[]; onChanged: () => void
   }
 
   return (
-    <Card>
-      <CardHead title="Rooms" sub="The canonical availability unit. Detach from all listings before deleting." />
-      <ul className="divide-y divide-line">
-        {rooms.map((r) => (
-          <li key={r.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
-            <div>
-              <span className="font-medium text-ink">{r.name}</span>
-              <span className="ml-2 font-mono text-xs text-ink-muted">{r.slug}</span>
-              {r.description ? <div className="text-xs text-ink-muted">{r.description}</div> : null}
-            </div>
-            <Button variant="danger" onClick={() => del(r.id)}>
-              Delete
-            </Button>
-          </li>
-        ))}
-      </ul>
-      <div className="grid gap-2 border-t border-line p-4 sm:grid-cols-3">
-        <input className={inputCls} placeholder="Name" value={nw.name} onChange={(e) => setNw({ ...nw, name: e.target.value })} />
-        <input
-          className={cn(inputCls, "font-mono text-xs")}
-          placeholder="slug-like-this"
-          value={nw.slug}
-          onChange={(e) => setNw({ ...nw, slug: e.target.value })}
-        />
-        <input
-          className={inputCls}
-          placeholder="Description (optional)"
-          value={nw.description}
-          onChange={(e) => setNw({ ...nw, description: e.target.value })}
-        />
-      </div>
-      {err ? <p className="px-4 pb-2 text-xs text-crit">{err}</p> : null}
-      <div className="px-4 pb-4">
-        <Button variant="primary" loading={busy} disabled={!nw.name || !nw.slug} onClick={add}>
-          Add room
-        </Button>
-      </div>
-    </Card>
+    <div className="space-y-4">
+      <SectionHeading
+        title="Physical rooms"
+        hint="The canonical availability unit. Detach a room from every listing before deleting it."
+      />
+      <Surface className="overflow-hidden">
+        <ul className="divide-y divide-border">
+          {rooms.map((r) => (
+            <li key={r.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
+              <div className="min-w-0">
+                <span className="font-medium text-ink">{r.name}</span>
+                <span className="ml-2 font-mono text-xs text-ink-subtle">{r.slug}</span>
+                {r.description ? <div className="text-xs text-ink-muted">{r.description}</div> : null}
+              </div>
+              <button className={btnDanger} onClick={() => del(r.id)}>
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={2.5} />
+                Delete
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="grid gap-2 border-t border-border p-5 sm:grid-cols-3">
+          <input className={field} placeholder="Name" value={nw.name} onChange={(e) => setNw({ ...nw, name: e.target.value })} />
+          <input
+            className={cn(field, "font-mono text-xs")}
+            placeholder="slug-like-this"
+            value={nw.slug}
+            onChange={(e) => setNw({ ...nw, slug: e.target.value })}
+          />
+          <input
+            className={field}
+            placeholder="Description (optional)"
+            value={nw.description}
+            onChange={(e) => setNw({ ...nw, description: e.target.value })}
+          />
+        </div>
+        {err ? <p className="px-5 pb-2 text-xs text-danger">{err}</p> : null}
+        <div className="px-5 pb-5">
+          <button className={btnPrimary} disabled={busy || !nw.name || !nw.slug} onClick={add}>
+            <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+            Add room
+          </button>
+        </div>
+      </Surface>
+    </div>
   );
 }
 
-/* ---------------- property config ---------------- */
+/* ---------------- property + sync config ---------------- */
 
 const NUM_FIELDS: { key: string; label: string; min: number; max: number }[] = [
   { key: "pollIntervalSeconds", label: "Poll interval (seconds)", min: 60, max: 3600 },
@@ -442,7 +523,7 @@ const BOOL_FIELDS: { key: string; label: string }[] = [
   { key: "poolAutoReallocateProvisional", label: "Auto-reallocate provisional pool bookings" },
 ];
 
-function PropertyPanel({ config, onChanged }: { config: Record<string, unknown>; onChanged: () => void }) {
+function useConfigForm(config: Record<string, unknown>, onChanged: () => void) {
   const [form, setForm] = useState<Record<string, unknown>>(config);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -472,70 +553,102 @@ function PropertyPanel({ config, onChanged }: { config: Record<string, unknown>;
     }
   }
 
+  return { form, setForm, busy, msg, save };
+}
+
+function PropertySection({ config, onChanged }: { config: Record<string, unknown>; onChanged: () => void }) {
+  const { form, setForm, busy, msg, save } = useConfigForm(config, onChanged);
+  return (
+    <div className="space-y-4">
+      <SectionHeading title="Property" hint="Name and timezone used across the dashboard and outbound feeds" />
+      <Surface className="space-y-4 p-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Label>Property name</Label>
+            <input className={field} value={String(form.name ?? "")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </div>
+          <div>
+            <Label>Timezone (IANA)</Label>
+            <input
+              className={field}
+              value={String(form.timezone ?? "")}
+              onChange={(e) => setForm({ ...form, timezone: e.target.value })}
+            />
+          </div>
+        </div>
+        {msg ? <p className="text-sm text-ink-muted">{msg}</p> : null}
+        <button className={btnPrimary} disabled={busy} onClick={save}>
+          Save
+        </button>
+      </Surface>
+    </div>
+  );
+}
+
+function SyncSection({ config, onChanged }: { config: Record<string, unknown>; onChanged: () => void }) {
+  const { form, setForm, busy, msg, save } = useConfigForm(config, onChanged);
   const outboundOn = Boolean(form.outboundSyncEnabled);
   return (
-    <Card className="p-4">
+    <div className="space-y-4">
+      <SectionHeading title="Outbound safety switch" hint="Controls whether real blocked dates are served to the channels" />
       <div
         className={cn(
-          "mb-4 rounded-lg border p-3",
-          outboundOn ? "border-ok/50 bg-ok/10" : "border-warn/50 bg-warn/10",
+          "rounded-2xl border p-5",
+          outboundOn ? "border-sage/45 bg-sage/12" : "border-terracotta/40 bg-terracotta/10",
         )}
       >
-        <label className="flex items-center gap-2 text-sm font-semibold text-ink">
+        <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-ink">
           <input
             type="checkbox"
+            className="h-4 w-4 accent-pine"
             checked={outboundOn}
             onChange={(e) => setForm({ ...form, outboundSyncEnabled: e.target.checked })}
           />
           Outbound sync enabled
         </label>
-        <p className="mt-1 text-xs text-ink-muted">
+        <p className="mt-2 text-xs text-ink-muted">
           When off (the default), every <span className="font-mono">/ical/*</span> feed served to Airbnb / Booking.com is
-          an empty, fully-available calendar — nothing gets blocked externally no matter what the internal availability
-          says. Inbound sync and all dashboard views keep working. Turn on only once the feed URLs are wired up
-          correctly and you want real blocked dates to propagate.
+          an empty, fully-available calendar — nothing is blocked externally no matter what internal availability says.
+          Inbound sync and every dashboard view keep working. Turn on only once the feed URLs are wired up correctly and
+          you want real blocked dates to propagate.
         </p>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Property name">
-          <input className={inputCls} value={String(form.name ?? "")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        </Field>
-        <Field label="Timezone (IANA)">
-          <input
-            className={inputCls}
-            value={String(form.timezone ?? "")}
-            onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-          />
-        </Field>
-        {NUM_FIELDS.map((f) => (
-          <Field key={f.key} label={f.label}>
-            <input
-              type="number"
-              min={f.min}
-              max={f.max}
-              className={inputCls}
-              value={Number(form[f.key] ?? 0)}
-              onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
-            />
-          </Field>
-        ))}
-      </div>
-      <div className="mt-3 space-y-1.5">
-        {BOOL_FIELDS.map((f) => (
-          <label key={f.key} className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={Boolean(form[f.key])}
-              onChange={(e) => setForm({ ...form, [f.key]: e.target.checked })}
-            />
-            {f.label}
-          </label>
-        ))}
-      </div>
-      {msg ? <p className="mt-3 text-sm text-ink">{msg}</p> : null}
-      <Button variant="primary" className="mt-3" loading={busy} onClick={save}>
-        Save settings
-      </Button>
-    </Card>
+
+      <SectionHeading title="Sync behaviour" hint="Tuning knobs for the ingestion and canonical-availability engine" />
+      <Surface className="space-y-4 p-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          {NUM_FIELDS.map((f) => (
+            <div key={f.key}>
+              <Label>{f.label}</Label>
+              <input
+                type="number"
+                min={f.min}
+                max={f.max}
+                className={field}
+                value={Number(form[f.key] ?? 0)}
+                onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="space-y-2 border-t border-border pt-4">
+          {BOOL_FIELDS.map((f) => (
+            <label key={f.key} className="flex cursor-pointer items-center gap-2.5 text-sm text-ink">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-pine"
+                checked={Boolean(form[f.key])}
+                onChange={(e) => setForm({ ...form, [f.key]: e.target.checked })}
+              />
+              {f.label}
+            </label>
+          ))}
+        </div>
+        {msg ? <p className="text-sm text-ink-muted">{msg}</p> : null}
+        <button className={btnPrimary} disabled={busy} onClick={save}>
+          Save settings
+        </button>
+      </Surface>
+    </div>
   );
 }

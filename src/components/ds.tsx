@@ -324,31 +324,65 @@ function ActionButton({
 
 /* ─────────────────────────── ConflictCard ─────────────────────────── */
 
+export type ConflictStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+
+export interface ConflictSideLike {
+  channel: ChannelKind;
+  label: string;
+  dates: string;
+  uid?: string;
+}
 export interface ConflictLike {
   id: string;
   roomName: string;
   overlapStart: string;
   overlapEnd: string;
-  sideA: { channel: ChannelKind; label: string; dates: string };
-  sideB: { channel: ChannelKind; label: string; dates: string };
+  sideA: ConflictSideLike;
+  sideB: ConflictSideLike;
   detectedAt?: string;
+  status?: ConflictStatus;
+  note?: string | null;
+  resolvedAt?: string | null;
 }
+
+const CONFLICT_BADGE: Record<ConflictStatus, { tone: Tone; label: string }> = {
+  OPEN: { tone: "critical", label: "Open" },
+  ACKNOWLEDGED: { tone: "warning", label: "Acknowledged" },
+  RESOLVED: { tone: "healthy", label: "Resolved" },
+};
 
 export function ConflictCard({
   conflict,
   onResolve,
+  onAcknowledge,
   resolving,
+  acknowledging,
 }: {
   conflict: ConflictLike;
   onResolve?: (id: string) => void;
+  onAcknowledge?: (id: string) => void;
   resolving?: boolean;
+  acknowledging?: boolean;
 }) {
+  const status = conflict.status ?? "OPEN";
+  const badge = CONFLICT_BADGE[status];
+  const resolved = status === "RESOLVED";
   return (
-    <div className="overflow-hidden rounded-2xl border border-danger/35 bg-card shadow-ambient">
+    <div
+      className={cn(
+        "overflow-hidden rounded-2xl border bg-card shadow-ambient",
+        resolved ? "border-border" : "border-danger/35",
+      )}
+    >
       <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
         <div className="flex items-center gap-2.5">
-          <span className="grid h-8 w-8 place-items-center rounded-xl bg-danger/12 text-danger">
-            <XCircle className="h-4 w-4" strokeWidth={2.25} />
+          <span
+            className={cn(
+              "grid h-8 w-8 place-items-center rounded-xl",
+              resolved ? "bg-sage/22 text-pine" : "bg-danger/12 text-danger",
+            )}
+          >
+            {resolved ? <CheckCircle2 className="h-4 w-4" strokeWidth={2.25} /> : <XCircle className="h-4 w-4" strokeWidth={2.25} />}
           </span>
           <div>
             <div className="font-display text-[17px] font-medium text-ink">Double booking — {conflict.roomName}</div>
@@ -358,8 +392,8 @@ export function ConflictCard({
             </div>
           </div>
         </div>
-        <StatusBadge tone="critical" size="sm">
-          Open
+        <StatusBadge tone={badge.tone} size="sm">
+          {badge.label}
         </StatusBadge>
       </div>
       <div className="grid gap-3 p-5 sm:grid-cols-2">
@@ -368,28 +402,51 @@ export function ConflictCard({
             <ChannelBadge channel={s.channel} />
             <div className="mt-2 text-sm font-medium text-ink">{s.label}</div>
             <div className="text-xs text-ink-muted tabular-nums">{s.dates}</div>
+            {s.uid ? <div className="mt-1 break-all font-mono text-[10px] text-ink-subtle">{s.uid}</div> : null}
           </div>
         ))}
       </div>
-      <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3">
         <span className="text-xs text-ink-subtle">
-          Both stays were kept. Risk — one guest is turned away unless this is resolved.
+          {resolved
+            ? "Both stays were kept. Marked resolved — cancel the losing reservation on its platform if you haven't."
+            : "Both stays were kept. Risk — one guest is turned away unless this is resolved."}
         </span>
-        {onResolve ? (
-          <button
-            type="button"
-            onClick={() => onResolve(conflict.id)}
-            disabled={resolving}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-pine px-3.5 py-2 text-xs font-semibold text-cream transition-colors hover:bg-pine-hover",
-              resolving && "opacity-60",
-            )}
-          >
-            Resolve
-            <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.5} />
-          </button>
-        ) : null}
+        <div className="flex shrink-0 gap-2">
+          {onAcknowledge && status === "OPEN" ? (
+            <button
+              type="button"
+              onClick={() => onAcknowledge(conflict.id)}
+              disabled={acknowledging}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-ink-muted transition-colors hover:bg-surface-sunken",
+                acknowledging && "opacity-60",
+              )}
+            >
+              Acknowledge
+            </button>
+          ) : null}
+          {onResolve && !resolved ? (
+            <button
+              type="button"
+              onClick={() => onResolve(conflict.id)}
+              disabled={resolving}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-xl bg-pine px-3.5 py-2 text-xs font-semibold text-cream transition-colors hover:bg-pine-hover",
+                resolving && "opacity-60",
+              )}
+            >
+              Resolve
+              <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.5} />
+            </button>
+          ) : null}
+        </div>
       </div>
+      {conflict.note ? (
+        <div className="border-t border-border bg-surface-sunken/60 px-5 py-2.5 text-xs text-ink-muted">
+          Note — {conflict.note}
+        </div>
+      ) : null}
     </div>
   );
 }

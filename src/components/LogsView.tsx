@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch, Button, Card, CardHead, EmptyState, Pill, cn, timeAgo } from "@/components/ui";
+import { Check, Copy, RefreshCw, X } from "lucide-react";
+import { apiFetch, timeAgo } from "@/components/ui";
+import { SectionHeading, StatusBadge, Surface, cn, type Tone } from "@/components/ds";
 
 interface Run {
   id: string;
@@ -26,7 +28,8 @@ interface Ev {
   createdAt: string;
 }
 
-const levelTone = (l: string) => (l === "ERROR" ? "crit" : l === "WARN" ? "warn" : "neutral");
+const runTone = (s: string): Tone => (s === "FAILED" ? "critical" : s === "PARTIAL" ? "warning" : "healthy");
+const levelTone = (l: string): Tone => (l === "ERROR" ? "critical" : l === "WARN" ? "warning" : "neutral");
 
 export function LogsView() {
   const [runs, setRuns] = useState<Run[]>([]);
@@ -35,6 +38,7 @@ export function LogsView() {
   const [runId, setRunId] = useState<string>("");
   const [level, setLevel] = useState<string>("");
   const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
 
   const load = useCallback(
     async (opts: { append?: boolean } = {}) => {
@@ -60,13 +64,29 @@ export function LogsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, level]);
 
+  async function copyEvents() {
+    const text = events
+      .map((e) => `${new Date(e.createdAt).toISOString()}  ${e.level.padEnd(5)}  ${e.type}  ${e.message}`)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-display text-xl font-bold text-ink">Sync log</h1>
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-medium text-ink">Sync Log</h1>
+          <p className="mt-1 text-sm text-ink-muted">Every sync pass and the events it produced.</p>
+        </div>
         <div className="flex items-center gap-2">
           <select
-            className="rounded-lg border border-line bg-white px-2 py-1.5 text-sm"
+            className="rounded-xl border border-border bg-card px-2.5 py-2 text-sm text-ink outline-none focus:border-pine"
             value={level}
             onChange={(e) => setLevel(e.target.value)}
           >
@@ -75,73 +95,112 @@ export function LogsView() {
             <option value="WARN">Warn</option>
             <option value="ERROR">Error</option>
           </select>
-          <Button onClick={() => load()}>Refresh</Button>
+          <button
+            onClick={() => load()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} strokeWidth={2.25} />
+            Refresh
+          </button>
         </div>
       </header>
 
-      <Card>
-        <CardHead title="Recent runs" sub="Click a run to filter its events." />
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm">
-            <tbody className="divide-y divide-line">
-              {runs.map((r) => (
-                <tr
+      {/* ── Recent runs ── */}
+      <section>
+        <SectionHeading title="Recent runs" hint="Tap a run to filter its events" />
+        <Surface className="divide-y divide-border">
+          {runs.length === 0 ? (
+            <div className="p-5 text-sm text-ink-muted">No sync runs recorded yet.</div>
+          ) : (
+            runs.map((r) => {
+              const active = runId === r.id;
+              return (
+                <button
                   key={r.id}
-                  className={cn("cursor-pointer hover:bg-[color:var(--snow)]", runId === r.id && "bg-pine/5")}
-                  onClick={() => setRunId(runId === r.id ? "" : r.id)}
+                  onClick={() => setRunId(active ? "" : r.id)}
+                  className={cn(
+                    "flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-3 text-left transition-colors hover:bg-surface-sunken/60",
+                    active && "bg-sage/10",
+                  )}
                 >
-                  <td className="px-4 py-2">
-                    <Pill tone={r.status === "FAILED" ? "crit" : r.status === "PARTIAL" ? "warn" : "ok"}>{r.status}</Pill>
-                  </td>
-                  <td className="px-4 py-2 text-ink-muted">{r.trigger}</td>
-                  <td className="px-4 py-2 text-ink-muted">{timeAgo(r.startedAt)}</td>
-                  <td className="px-4 py-2 tabular text-ink-muted">
+                  <StatusBadge tone={runTone(r.status)} size="sm">
+                    {r.status}
+                  </StatusBadge>
+                  <span className="text-xs font-medium uppercase tracking-wide text-ink-subtle">{r.trigger}</span>
+                  <span className="text-xs text-ink-muted">{timeAgo(r.startedAt)}</span>
+                  <span className="ml-auto text-xs tabular-nums text-ink-muted">
                     {r.feedsSucceeded}/{r.feedsAttempted} feeds · {r.changesDetected} chg · {r.conflictsDetected} confl ·{" "}
-                    {r.feedsRegenerated} feeds rebuilt
-                  </td>
-                </tr>
-              ))}
-              {runs.length === 0 ? (
-                <tr>
-                  <td className="px-4 py-6 text-center text-sm text-ink-muted">No runs yet.</td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+                    {r.feedsRegenerated} rebuilt
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </Surface>
+      </section>
 
-      <Card>
-        <CardHead
+      {/* ── Events ── */}
+      <section>
+        <SectionHeading
           title="Events"
-          right={runId ? <Button onClick={() => setRunId("")}>clear run filter</Button> : undefined}
+          hint={runId ? "Filtered to one run" : undefined}
+          action={
+            <div className="flex items-center gap-2">
+              {runId ? (
+                <button
+                  onClick={() => setRunId("")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-semibold text-ink-muted hover:text-ink"
+                >
+                  <X className="h-3 w-3" strokeWidth={2.5} /> Clear filter
+                </button>
+              ) : null}
+              {events.length ? (
+                <button
+                  onClick={copyEvents}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-semibold text-ink-muted hover:text-ink"
+                >
+                  {copied ? <Check className="h-3 w-3 text-sage" strokeWidth={2.5} /> : <Copy className="h-3 w-3" strokeWidth={2.5} />}
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              ) : null}
+            </div>
+          }
         />
-        {events.length === 0 && !loading ? (
-          <div className="p-4">
-            <EmptyState>No events match.</EmptyState>
-          </div>
-        ) : (
-          <ul className="divide-y divide-line font-mono text-xs">
-            {events.map((e) => (
-              <li key={e.id} className="flex gap-3 px-4 py-1.5">
-                <span className="w-32 shrink-0 text-ink-muted">{new Date(e.createdAt).toLocaleTimeString()}</span>
-                <span className="w-14 shrink-0">
-                  <Pill tone={levelTone(e.level)}>{e.level}</Pill>
-                </span>
-                <span className="w-44 shrink-0 text-pine">{e.type}</span>
-                <span className="text-ink">{e.message}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {nextBefore ? (
-          <div className="border-t border-line p-3 text-center">
-            <Button loading={loading} onClick={() => load({ append: true })}>
-              Load older
-            </Button>
-          </div>
-        ) : null}
-      </Card>
+        <Surface className="overflow-hidden">
+          {events.length === 0 && !loading ? (
+            <div className="p-5 text-sm text-ink-muted">No events match.</div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {events.map((e) => (
+                <li key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 py-2 font-mono text-[11px]">
+                  <span className="shrink-0 text-ink-subtle tabular-nums">
+                    {new Date(e.createdAt).toLocaleTimeString()}
+                  </span>
+                  <StatusBadge tone={levelTone(e.level)} size="sm">
+                    {e.level}
+                  </StatusBadge>
+                  <span className="shrink-0 font-semibold text-pine">{e.type}</span>
+                  <span className="min-w-0 break-words text-ink">{e.message}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {nextBefore ? (
+            <div className="border-t border-border p-3 text-center">
+              <button
+                onClick={() => load({ append: true })}
+                disabled={loading}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink",
+                  loading && "opacity-60",
+                )}
+              >
+                Load older
+              </button>
+            </div>
+          ) : null}
+        </Surface>
+      </section>
     </div>
   );
 }
