@@ -36,6 +36,7 @@
     "dotenv": "^16.4.7",
     "ical-generator": "^8.0.1",
     "iron-session": "^8.0.4",
+    "lucide-react": "^1.41.0",
     "luxon": "^3.5.0",
     "next": "^15.1.6",
     "node-ical": "^0.20.1",
