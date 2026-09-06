@@ -72,6 +72,7 @@ export async function resetDb(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
       "SyncEvent","SyncRun","SyncLock","Notification","Conflict","AvailabilityBlock",
+      "AvailabilitySnapshot","SnapshotRun",
       "FeedFingerprint","Reservation","PooledAllocation","FeedState",
       "ListingRoom","ListingMapping","Room","PropertyConfig","AppUser"
     RESTART IDENTITY CASCADE

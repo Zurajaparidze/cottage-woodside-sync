@@ -1,0 +1,47 @@
+name: cron-snapshot
+
+# Captures one daily historical availability snapshot by calling the protected
+# /api/cron/snapshot endpoint. Same pattern as cron-sync.yml: it wakes the
+# scale-to-zero Fly web machine, the job runs server-side, the machine idles
+# back to sleep.
+#
+# Reuses the same repo secrets as cron-sync:
+#   SYNC_URL     = https://cottage-woodside-sync.fly.dev   (no trailing slash)
+#   CRON_SECRET  = the same value set as a Fly secret
+#
+# Schedule: 23:00 UTC daily == 03:00 Asia/Tbilisi (UTC+4, no DST). See
+# SNAPSHOT_CAPTURE_HOUR_TBILISI in src/domain/analytics/config.ts.
+#
+# Caveats (same as cron-sync): GitHub cron is best-effort and can lag 5–20+ min;
+# GitHub disables scheduled workflows after 60 days with no repo commits.
+# Idempotent: re-running for the same Asia/Tbilisi day upserts, never duplicates.
+
+on:
+  schedule:
+    - cron: "0 23 * * *" # 03:00 Asia/Tbilisi
+  workflow_dispatch: {} # manual "Run workflow" button
+
+concurrency:
+  group: cron-snapshot
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Capture daily snapshot
+        env:
+          SYNC_URL: ${{ secrets.SYNC_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -m 300 -o /tmp/body -w '%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${SYNC_URL}/api/cron/snapshot")
+          echo "HTTP ${code}"; cat /tmp/body || true; echo
+          case "${code}" in
+            200) echo "snapshot captured"; exit 0 ;;
+            *)   echo "unexpected status ${code}"; exit 1 ;;
+          esac

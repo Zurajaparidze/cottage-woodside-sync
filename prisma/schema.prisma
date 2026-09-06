@@ -97,6 +97,96 @@ enum SyncEventLevel {
   ERROR
 }
 
+// ─────────────────────── analytics: historical snapshots (Phase 1) ───────────────────────
+
+enum SnapshotTrigger {
+  CRON
+  MANUAL
+  BACKFILL
+}
+
+/// One target-night's status as it stood at a snapshot capture.
+///  OCCUPIED  — a real guest reservation or an operator manual block (counts against sellable inventory)
+///  BLOCKED   — an ambiguous imported / unknown third-party hold (kept off the market, but not a known booking)
+///  AVAILABLE — nothing covers the night
+enum SnapshotState {
+  OCCUPIED
+  AVAILABLE
+  BLOCKED
+}
+
+/// Per-row data-quality indicator, driven by feed freshness for the room and by
+/// whether the state itself is inherently ambiguous (BLOCKED is always LOW).
+enum SnapshotConfidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+/// One invocation of the daily snapshot job — the data-quality / freshness ledger.
+/// Idempotent per Asia/Tbilisi civil date: re-running replaces the day's rows and this row.
+model SnapshotRun {
+  id                String          @id @default(cuid())
+  /// Asia/Tbilisi civil date this capture represents.
+  captureDate       DateTime        @db.Date
+  trigger           SnapshotTrigger @default(CRON)
+  status            SyncRunStatus   @default(RUNNING)
+  windowDays        Int
+  startedAt         DateTime        @default(now())
+  finishedAt        DateTime?
+  roomNightsWritten Int             @default(0)
+  daysWritten       Int             @default(0)
+  roomsWritten      Int             @default(0)
+  /// Did any active Airbnb / Booking.com listing have a successful feed fetch recently?
+  airbnbCoverage    Boolean         @default(false)
+  bookingCoverage   Boolean         @default(false)
+  /// Richer per-platform coverage detail (listing counts, failing counts, most-recent success).
+  sourceCoverage    Json?
+  error             String? // redacted — never a feed URL
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  snapshots AvailabilitySnapshot[]
+
+  @@unique([captureDate])
+  @@index([startedAt])
+  @@index([status])
+}
+
+/// One (capture, room, target-night) fact. Append-only history; rebuilt for a
+/// given captureDate only by the idempotent re-run. `roomId` is stored plain (no
+/// FK) so deleting a Room never erases its history; `roomName` is snapshotted for
+/// legibility. Derived from current canonical state (AvailabilityBlock via
+/// buildInventory), never from iCal directly.
+model AvailabilitySnapshot {
+  id                String             @id @default(cuid())
+  snapshotRunId     String
+  snapshotRun       SnapshotRun        @relation(fields: [snapshotRunId], references: [id], onDelete: Cascade)
+  /// denormalised from the run for range queries
+  captureDate       DateTime           @db.Date
+  roomId            String
+  roomName          String
+  /// the target night this row describes
+  stayDate          DateTime           @db.Date
+  state             SnapshotState
+  /// finer occupancy category when known (INDIVIDUAL / ENTIRE_LODGE / POOL_SUITE / MANUAL_BLOCK / IMPORTED_BLOCK / UNKNOWN)
+  occupancyCategory String?
+  /// which source drove the state (null when AVAILABLE)
+  sourcePlatform    Source?
+  confidence        SnapshotConfidence @default(HIGH)
+  createdAt         DateTime           @default(now())
+
+  // PRICING (later phase): when manual per-night rates land, an additive
+  // migration would add `rateMinorAtCapture Int?` + `currency String?` here so a
+  // snapshot can also answer revenue / RevPAR questions. Nothing in this phase
+  // assumes a price field exists.
+
+  @@unique([captureDate, roomId, stayDate])
+  @@index([captureDate, stayDate])
+  @@index([stayDate])
+  @@index([snapshotRunId])
+}
+
 enum NotificationKind {
   SYNC_FAILURE
   INVALID_FEED
@@ -153,29 +243,29 @@ model Room {
 }
 
 model ListingMapping {
-  id                 String         @id @default(cuid())
-  platform           Platform
-  kind               ListingKind
-  listingName        String
-  allocationMode     AllocationMode @default(FIXED)
-  poolUnitsPerBooking Int?          // set only when allocationMode = POOL
+  id                  String         @id @default(cuid())
+  platform            Platform
+  kind                ListingKind
+  listingName         String
+  allocationMode      AllocationMode @default(FIXED)
+  poolUnitsPerBooking Int? // set only when allocationMode = POOL
 
   // iCal import URL, sealed with AES-256-GCM. Never returned to the client.
-  icalImportUrlEnc   Bytes
-  icalImportUrlIv    Bytes
-  icalImportUrlTag   Bytes
-  icalImportUrlHint  String // masked, safe to display
+  icalImportUrlEnc  Bytes
+  icalImportUrlIv   Bytes
+  icalImportUrlTag  Bytes
+  icalImportUrlHint String // masked, safe to display
 
-  outboundToken      String         @unique // 32 random bytes, base64url
-  isActive           Boolean        @default(true)
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  outboundToken String   @unique // 32 random bytes, base64url
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-  listingRooms       ListingRoom[]
-  feedState          FeedState?
-  generatedFeed      GeneratedFeed?
-  reservations       Reservation[]
-  pooledAllocations  PooledAllocation[]
+  listingRooms      ListingRoom[]
+  feedState         FeedState?
+  generatedFeed     GeneratedFeed?
+  reservations      Reservation[]
+  pooledAllocations PooledAllocation[]
 
   @@unique([platform, listingName])
   @@index([platform])
@@ -230,7 +320,7 @@ model PooledAllocation {
   createdAt          DateTime               @default(now())
   updatedAt          DateTime               @updatedAt
 
-  reservations       Reservation[]
+  reservations Reservation[]
 
   @@index([sourceListingId])
   @@index([status])
@@ -252,26 +342,26 @@ model Reservation {
   pooledAllocation   PooledAllocation?           @relation(fields: [pooledAllocationId], references: [id], onDelete: SetNull)
   allocationStatus   ReservationAllocationStatus @default(NOT_APPLICABLE)
 
-  startDate          DateTime                    @db.Date // inclusive
-  endDate            DateTime                    @db.Date // exclusive (checkout day free)
+  startDate          DateTime          @db.Date // inclusive
+  endDate            DateTime          @db.Date // exclusive (checkout day free)
   status             ReservationStatus
   summary            String?
   description        String?
   icalCreatedAt      DateTime?
   icalLastModifiedAt DateTime?
 
-  fingerprint        String  // sha256(roomId | startDate | endDate)
-  isEchoSuppressed   Boolean @default(false)
+  fingerprint      String // sha256(roomId | startDate | endDate)
+  isEchoSuppressed Boolean @default(false)
 
-  firstSeenAt        DateTime                    @default(now())
-  lastSeenAt         DateTime                    @default(now())
-  cancelledAt        DateTime?
-  createdAt          DateTime                    @default(now())
-  updatedAt          DateTime                    @updatedAt
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
-  conflictsAsA       Conflict[]                  @relation("ConflictA")
-  conflictsAsB       Conflict[]                  @relation("ConflictB")
-  primaryForBlocks   AvailabilityBlock[]
+  conflictsAsA     Conflict[]          @relation("ConflictA")
+  conflictsAsB     Conflict[]          @relation("ConflictB")
+  primaryForBlocks AvailabilityBlock[]
 
   @@unique([sourceListingId, externalUid, roomId])
   @@index([roomId])
@@ -287,15 +377,15 @@ model Reservation {
 
 /// Derived canonical projection. Only blocked room-days are stored; absence = available.
 model AvailabilityBlock {
-  id                  String       @id @default(cuid())
-  roomId              String
-  room                Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  date                DateTime     @db.Date
-  reason              BlockReason
+  id                   String       @id @default(cuid())
+  roomId               String
+  room                 Room         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  date                 DateTime     @db.Date
+  reason               BlockReason
   primaryReservationId String?
-  primaryReservation  Reservation? @relation(fields: [primaryReservationId], references: [id], onDelete: SetNull)
-  contributingCount   Int          @default(1)
-  computedAt          DateTime     @default(now())
+  primaryReservation   Reservation? @relation(fields: [primaryReservationId], references: [id], onDelete: SetNull)
+  contributingCount    Int          @default(1)
+  computedAt           DateTime     @default(now())
 
   @@unique([roomId, date])
   @@index([date])
@@ -379,7 +469,7 @@ model SyncRun {
   feedsRegenerated  Int           @default(0)
   error             String?
 
-  events            SyncEvent[]
+  events SyncEvent[]
 
   @@index([startedAt])
   @@index([status])

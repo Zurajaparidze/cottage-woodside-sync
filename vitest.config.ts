@@ -19,7 +19,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/domain/**/*.ts"],
-      exclude: ["src/domain/**/*.test.ts"],
+      // test files, and declaration-only / barrel modules (no executable code)
+      exclude: ["src/domain/**/*.test.ts", "src/domain/**/types.ts", "src/domain/analytics/index.ts"],
       reporter: ["text", "html"],
       thresholds: {
         statements: 92,
