@@ -8,8 +8,9 @@ test("operator smoke: login → add listing → calendar → manual sync", async
   await page.getByLabel("Password").fill(E2E_PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
 
-  await expect(page).toHaveURL("/");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  // First hit compiles the dash layout + shell on the dev server — allow for it.
+  await expect(page).toHaveURL("/", { timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible({ timeout: 15_000 });
 
   // --- add a listing via Settings ---
   await page.getByRole("link", { name: "Settings" }).click();

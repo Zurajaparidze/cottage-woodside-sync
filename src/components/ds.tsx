@@ -445,11 +445,14 @@ export function SyncStatusIndicator({
   status,
   issues = 0,
   className,
+  compact = false,
 }: {
   status: "healthy" | "degraded" | "error";
   issues?: number;
   /** label colour — defaults to muted ink; pass a cream class on dark surfaces */
   className?: string;
+  /** dot only (no label) — for tight headers / mobile */
+  compact?: boolean;
 }) {
   const map = {
     healthy: { dot: "bg-sage", ring: "bg-sage", label: "All systems healthy" },
@@ -457,14 +460,18 @@ export function SyncStatusIndicator({
     error: { dot: "bg-danger", ring: "bg-danger", label: `${issues} issue${issues === 1 ? "" : "s"} need attention` },
   }[status];
   return (
-    <span className={cn("inline-flex items-center gap-2 text-xs font-medium", className ?? "text-ink-muted")}>
+    <span
+      className={cn("inline-flex items-center gap-2 text-xs font-medium", className ?? "text-ink-muted")}
+      aria-label={compact ? map.label : undefined}
+      title={compact ? map.label : undefined}
+    >
       <span className="relative grid h-2.5 w-2.5 place-items-center">
         {status !== "healthy" ? (
           <span className={cn("absolute h-2.5 w-2.5 rounded-full opacity-70 animate-pulse-ring", map.ring)} />
         ) : null}
         <span className={cn("h-2.5 w-2.5 rounded-full", map.dot)} />
       </span>
-      {map.label}
+      {compact ? null : map.label}
     </span>
   );
 }

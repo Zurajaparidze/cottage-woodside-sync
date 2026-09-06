@@ -21,7 +21,9 @@ export default async function globalSetup(): Promise<void> {
     `);
 
     await prisma.propertyConfig.create({
-      data: { id: "singleton", name: "Cottage Woodside", timezone: "Asia/Tbilisi" },
+      // Smoke test walks the operator happy path — not the outbound-pause switch;
+      // enable it so the sticky "paused" banner (with its own Settings link) is absent.
+      data: { id: "singleton", name: "Cottage Woodside", timezone: "Asia/Tbilisi", outboundSyncEnabled: true },
     });
     for (let i = 1; i <= 5; i++) {
       await prisma.room.create({ data: { slug: `room-${i}`, name: `Room ${i}`, sortOrder: i } });
