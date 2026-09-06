@@ -160,8 +160,9 @@ export function AppShell({
       {/* ── Sidebar (desktop) ── */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col bg-charcoal text-cream lg:flex">
         <Link href="/" className="flex items-center gap-2.5 px-5 py-5">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-cream/10 font-display text-sm font-semibold">
-            CW
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-linen p-1.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo-mark.png" alt="" width={24} height={24} className="h-full w-full object-contain" />
           </span>
           <div className="leading-tight">
             <div className="font-display text-[15px] font-medium">{propertyName}</div>
@@ -187,8 +188,9 @@ export function AppShell({
       {/* ── Sticky header ── */}
       <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-linen/90 px-4 py-2.5 backdrop-blur-sm sm:px-6">
         <div className="flex items-center gap-3">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-charcoal font-display text-xs font-semibold text-cream lg:hidden">
-            CW
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-border bg-card p-1 lg:hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo-mark.png" alt="" width={22} height={22} className="h-full w-full object-contain" />
           </span>
           <div className="leading-tight">
             <div className="text-[11px] text-ink-subtle">

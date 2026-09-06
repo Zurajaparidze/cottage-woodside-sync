@@ -2,7 +2,11 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiFetch, Button, Field, inputCls } from "@/components/ui";
+import { apiFetch } from "@/components/ui";
+import { cn } from "@/components/ds";
+
+const field =
+  "w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-pine";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -26,47 +30,59 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="grid min-h-screen place-items-center px-4">
-      <form onSubmit={submit} className="w-full max-w-sm rounded-xl border border-line bg-white p-6 shadow-sm">
-        <div className="mb-1 flex items-center gap-2">
-          <svg width="24" height="18" viewBox="0 0 26 20" fill="none" aria-hidden className="text-pine">
-            <path d="M4 19 L4 8 L7 5 L10 8 L10 19 Z" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M11 19 L11 4 L14.5 1 L18 4 L18 19 Z" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M19 19 L19 9 L21.5 6.5 L24 9 L24 19 Z" stroke="currentColor" strokeWidth="1.5" />
-            <line x1="1" y1="19" x2="26" y2="19" stroke="currentColor" strokeWidth="1.5" />
-          </svg>
-          <h1 className="font-display text-lg font-bold text-ink">Cottage Woodside — Sync</h1>
+    <main className="grid min-h-screen place-items-center bg-linen px-4">
+      <form
+        onSubmit={submit}
+        className="w-full max-w-sm rounded-2xl border border-border bg-card p-7 shadow-ambient"
+      >
+        <div className="flex flex-col items-center text-center">
+          <span className="grid h-14 w-14 place-items-center rounded-2xl bg-linen p-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo-login.png" alt="Cottage Woodside" width={40} height={40} className="h-full w-full object-contain" />
+          </span>
+          <h1 className="mt-4 font-display text-xl font-medium text-ink">Cottage Woodside</h1>
+          <p className="mt-1 text-sm text-ink-muted">Sign in to manage calendar synchronisation.</p>
         </div>
-        <p className="mb-5 text-sm text-ink-muted">Sign in to manage calendar synchronisation.</p>
 
-        <div className="space-y-3">
-          <Field label="Email">
+        <div className="mt-6 space-y-3">
+          <label className="block">
+            <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">Email</span>
             <input
               type="email"
               autoComplete="username"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className={inputCls}
+              className={field}
             />
-          </Field>
-          <Field label="Password">
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
+              Password
+            </span>
             <input
               type="password"
               autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className={inputCls}
+              className={field}
             />
-          </Field>
+          </label>
         </div>
 
-        {error ? <p className="mt-3 text-sm text-crit">{error}</p> : null}
+        {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
 
-        <Button type="submit" variant="primary" size="md" loading={pending} className="mt-5 w-full">
-          Sign in
-        </Button>
+        <button
+          type="submit"
+          disabled={pending}
+          className={cn(
+            "mt-5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-pine px-3.5 py-2.5 text-sm font-semibold text-cream transition-colors hover:bg-pine-hover",
+            pending && "opacity-60",
+          )}
+        >
+          {pending ? "Signing in…" : "Sign in"}
+        </button>
       </form>
     </main>
   );
