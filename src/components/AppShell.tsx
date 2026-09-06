@@ -184,77 +184,76 @@ export function AppShell({
         </div>
       </aside>
 
-      {/* ── Sticky header + alert banner ── */}
-      <div className="sticky top-0 z-20">
-        <header className="flex items-center justify-between gap-3 border-b border-border bg-linen/90 px-4 py-2.5 backdrop-blur-sm sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-charcoal font-display text-xs font-semibold text-cream lg:hidden">
-              CW
-            </span>
-            <div className="leading-tight">
-              <div className="text-[11px] text-ink-subtle">
-                {propertyName} · {location}
-              </div>
-              <div className="font-display text-[15px] font-medium text-ink tabular-nums">{today}</div>
+      {/* ── Sticky header ── */}
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-linen/90 px-4 py-2.5 backdrop-blur-sm sm:px-6">
+        <div className="flex items-center gap-3">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-charcoal font-display text-xs font-semibold text-cream lg:hidden">
+            CW
+          </span>
+          <div className="leading-tight">
+            <div className="text-[11px] text-ink-subtle">
+              {propertyName} · {location}
             </div>
-            <span className="mx-1 hidden h-4 w-px bg-border sm:block" />
-            <SyncStatusIndicator
-              status={feedHealth.status}
-              issues={feedHealth.issues}
-              className="hidden text-ink-muted sm:inline-flex"
-            />
-            <SyncStatusIndicator status={feedHealth.status} issues={feedHealth.issues} compact className="ml-1 sm:hidden" />
+            <div className="font-display text-[15px] font-medium text-ink tabular-nums">{today}</div>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={syncAll}
-              disabled={syncing}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-xl bg-pine px-3 py-2 text-xs font-semibold text-cream transition-colors hover:bg-pine-hover",
-                syncing && "opacity-60",
-              )}
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} strokeWidth={2.5} />
-              <span className="hidden sm:inline">Sync all</span>
-            </button>
-            <Link
-              href="/logs"
-              aria-label={`Notifications${unread > 0 ? ` (${unread} unread)` : ""}`}
-              className="relative grid h-9 w-9 place-items-center rounded-xl border border-border text-ink-muted transition-colors hover:text-ink"
-            >
-              <Bell className="h-4 w-4" strokeWidth={2} />
-              {unread > 0 ? <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-terracotta" /> : null}
-            </Link>
-          </div>
-        </header>
+          <span className="mx-1 hidden h-4 w-px bg-border sm:block" />
+          <SyncStatusIndicator
+            status={feedHealth.status}
+            issues={feedHealth.issues}
+            className="hidden text-ink-muted sm:inline-flex"
+          />
+          <SyncStatusIndicator status={feedHealth.status} issues={feedHealth.issues} compact className="ml-1 sm:hidden" />
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={syncAll}
+            disabled={syncing}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-xl bg-pine px-3 py-2 text-xs font-semibold text-cream transition-colors hover:bg-pine-hover",
+              syncing && "opacity-60",
+            )}
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} strokeWidth={2.5} />
+            <span className="hidden sm:inline">Sync all</span>
+          </button>
+          <Link
+            href="/logs"
+            aria-label={`Notifications${unread > 0 ? ` (${unread} unread)` : ""}`}
+            className="relative grid h-9 w-9 place-items-center rounded-xl border border-border text-ink-muted transition-colors hover:text-ink"
+          >
+            <Bell className="h-4 w-4" strokeWidth={2} />
+            {unread > 0 ? <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-terracotta" /> : null}
+          </Link>
+        </div>
+      </header>
 
-        {syncMsg ? (
-          <div className="border-b border-border bg-card px-4 py-2 text-xs text-ink-muted sm:px-6">{syncMsg}</div>
-        ) : null}
+      {/* ── Transient sync result + alert banner — normal flow, scroll away with the page ── */}
+      {syncMsg ? (
+        <div className="border-b border-border bg-card px-4 py-2 text-xs text-ink-muted sm:px-6">{syncMsg}</div>
+      ) : null}
 
-        {banners.length ? (
-          <div className="divide-y divide-terracotta/20 border-b border-terracotta/30 bg-terracotta/10">
-            {banners.map((b, i) => {
-              const Icon = b.icon;
-              return (
-                <div
-                  key={i}
-                  className="flex items-center gap-2.5 px-4 py-2 text-xs text-terracotta sm:px-6 sm:text-[13px]"
+      {banners.length ? (
+        <div className="divide-y divide-terracotta/20 border-b border-terracotta/30 bg-terracotta/10">
+          {banners.map((b, i) => {
+            const Icon = b.icon;
+            return (
+              <div
+                key={i}
+                className="flex items-center gap-2.5 px-4 py-2 text-xs text-terracotta sm:px-6 sm:text-[13px]"
+              >
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={2.25} />
+                <span className="flex-1">{b.text}</span>
+                <Link
+                  href={b.href}
+                  className="shrink-0 rounded-lg border border-terracotta/40 px-2 py-1 text-[11px] font-semibold transition-colors hover:bg-terracotta/10"
                 >
-                  <Icon className="h-4 w-4 shrink-0" strokeWidth={2.25} />
-                  <span className="flex-1">{b.text}</span>
-                  <Link
-                    href={b.href}
-                    className="shrink-0 rounded-lg border border-terracotta/40 px-2 py-1 text-[11px] font-semibold transition-colors hover:bg-terracotta/10"
-                  >
-                    {b.cta}
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
-      </div>
+                  {b.cta}
+                </Link>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
 
       <main className="mx-auto max-w-6xl px-4 pb-28 pt-6 sm:px-6 lg:pb-12">{children}</main>
 
