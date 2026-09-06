@@ -52,7 +52,7 @@ describe.skipIf(!hasTestDb)("sync-loop prevention (integration)", () => {
     expect(await prisma.conflict.count()).toBe(0);
   });
 
-  it("a Booking.com block echoing our emitted range is suppressed at the event level", async () => {
+  it("re-importing our own generated feed verbatim is suppressed via the UID namespace", async () => {
     const { listingIds } = await seedTopology(prisma);
     const s = plusDays(60);
     const e = plusDays(63);
@@ -63,10 +63,43 @@ describe.skipIf(!hasTestDb)("sync-loop prevention (integration)", () => {
     const bk3feed = await feedBody(listingIds["bk-3"]!);
     expect(bk3feed).toContain("BEGIN:VEVENT");
 
-    // Booking.com re-exports that block on its own feed.
+    // Booking.com re-exports our feed unchanged: the events still carry our
+    // `woodside-<listingId>-...@sync` UIDs, so they are dropped regardless of status.
     await runFeedSync(listingIds["bk-3"]!, null, { prisma, fetchImpl: boundFixtureFetch(okBody(bk3feed)) });
     expect(await prisma.reservation.count({ where: { sourceListingId: listingIds["bk-3"] } })).toBe(0);
     expect(await prisma.syncEvent.count({ where: { listingId: listingIds["bk-3"], type: "LOOP_SUPPRESSED" } })).toBeGreaterThan(0);
+  });
+
+  it("an isolated Booking.com 'CLOSED' event matching our emitted range is counted, not mistaken for an echo", async () => {
+    const { listingIds, roomIds } = await seedTopology(prisma);
+    const s = plusDays(90);
+    const e = plusDays(91); // single night -> an isolated coalesced outbound range
+
+    // Something blocks room 4 for that night, so our Upper Chalet – Room 4 feed
+    // emits exactly [s, e).
+    const dA = await ingest(listingIds["abnb-4"]!, cal(reservedVe("ab4@a", s, e)));
+    await finalizeCanonical(prisma, dA);
+    expect(await feedBody(listingIds["bk-4"]!)).toContain("BEGIN:VEVENT");
+
+    // Booking.com's feed carries a real reservation for that exact night, with
+    // Booking's own UID and Booking's generic "CLOSED - Not available" summary —
+    // the shape is indistinguishable from a reflected block, but deriveStatus
+    // classifies BOOKING events as CONFIRMED, so it must not be range-suppressed.
+    const dB = await ingest(
+      listingIds["bk-4"]!,
+      cal(blockVe("bk4-real-6525022761@booking.com", s, e)),
+    );
+    const fin = await finalizeCanonical(prisma, [...new Set([...dA, ...dB])]);
+
+    const bk = await prisma.reservation.findMany({
+      where: { sourceListingId: listingIds["bk-4"], cancelledAt: null, isEchoSuppressed: false },
+    });
+    expect(bk).toHaveLength(1);
+    expect(bk[0]!.status).toBe("CONFIRMED"); // counted as real occupancy, not dropped
+    // The unavoidable cost: it also can't be told apart from an echo, so it
+    // surfaces as a conflict rather than silently vanishing (the safe direction).
+    expect(fin.conflictsCreated).toBe(1);
+    expect((await prisma.conflict.findFirstOrThrow()).roomId).toBe(roomIds["room-4"]);
   });
 
   it("a genuine independent guest booking on the same room+dates is NOT suppressed and raises a conflict", async () => {

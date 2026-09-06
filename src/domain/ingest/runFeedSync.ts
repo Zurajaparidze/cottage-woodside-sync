@@ -230,8 +230,14 @@ export async function runFeedSync(
     const kept: SourceEvent[] = [];
     let suppressed = 0;
     for (const ev of sourceEvents) {
+      // A CONFIRMED event is a real booking (deriveStatus decides that, including
+      // for Booking.com's opaque "CLOSED - Not available") — never one of our own
+      // emitted "Not available" blocks reflected back, so a range match against
+      // our own feed must not suppress it. Only its literal UID being in our
+      // namespace still counts as an echo.
       const blockShape =
-        ev.status === "BLOCKED" || ev.status === "UNKNOWN" || !ev.looksLikeReservation;
+        ev.status !== "CONFIRMED" &&
+        (ev.status === "BLOCKED" || ev.status === "UNKNOWN" || !ev.looksLikeReservation);
       const rangeKey = `${ev.startDate}|${ev.endDate}`;
       const isEcho =
         ev.status !== "CANCELLED" &&
@@ -441,7 +447,11 @@ export async function runFeedSync(
       const r = row as ResolvedRow;
       const fp = reservationFingerprint(r.roomId, r.startDate, r.endDate);
       const ledger = await tx.feedFingerprint.findUnique({ where: { fingerprint: fp } });
-      const blockShape = r.status === "BLOCKED" || r.status === "UNKNOWN" || !r.looksLikeReservation;
+      // See the pre-filter above: a CONFIRMED event is a real booking, never our
+      // own reflected block, so a fingerprint-ledger hit must not suppress it.
+      const blockShape =
+        r.status !== "CONFIRMED" &&
+        (r.status === "BLOCKED" || r.status === "UNKNOWN" || !r.looksLikeReservation);
       const isEcho =
         ledger != null &&
         ledger.active &&
