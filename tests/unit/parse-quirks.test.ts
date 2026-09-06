@@ -137,7 +137,10 @@ describe("parseIcal — real-world quirks", () => {
     ].join("\r\n");
     const evs = parseIcal(body, { timezone: TZ, platform: "BOOKING" });
     expect(evs).toHaveLength(2);
-    expect(evs.map((e) => e.status).sort()).toEqual(["BLOCKED", "CONFIRMED"]);
+    // Booking.com's feed is availability-only; both events are real occupancy.
+    expect(evs.map((e) => e.status).sort()).toEqual(["CONFIRMED", "CONFIRMED"]);
+    // "block-shaped" for echo-suppression purposes is a separate signal:
+    expect(evs.find((e) => e.uid === "9f8e7d6c5b4a@booking.com")!.looksLikeReservation).toBe(false);
   });
 
   it("throws on an HTML error page served as a feed", () => {

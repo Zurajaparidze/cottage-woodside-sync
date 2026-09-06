@@ -24,9 +24,10 @@ describe("parseIcal", () => {
     expect(blk.looksLikeReservation).toBe(false);
   });
 
-  it("parses a Booking.com feed", () => {
+  it("parses a Booking.com feed — every non-cancelled event is occupancy", () => {
     const events = parseIcal(fx("booking-room.ics"), { timezone: "Asia/Tbilisi", platform: "BOOKING" });
-    expect(events.map((e) => e.status).sort()).toEqual(["BLOCKED", "CONFIRMED"]);
+    // Booking.com's feed can't distinguish a booking from a hold, so both count.
+    expect(events.map((e) => e.status).sort()).toEqual(["CONFIRMED", "CONFIRMED"]);
   });
 
   it("maps STATUS:CANCELLED", () => {

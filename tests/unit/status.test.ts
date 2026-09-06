@@ -15,14 +15,18 @@ describe("deriveStatus", () => {
     expect(deriveStatus("Blocked", null, "AIRBNB")).toBe("BLOCKED");
   });
 
-  it("Booking.com closed / reserved", () => {
-    expect(deriveStatus("CLOSED - Not available", null, "BOOKING")).toBe("BLOCKED");
+  it("Booking.com: every non-cancelled event is real occupancy (feed is availability-only)", () => {
+    // Booking.com labels bookings and manual holds identically — treat both as occupied.
+    expect(deriveStatus("CLOSED - Not available", null, "BOOKING")).toBe("CONFIRMED");
     expect(deriveStatus("Reserved", null, "BOOKING")).toBe("CONFIRMED");
+    expect(deriveStatus(null, null, "BOOKING")).toBe("CONFIRMED");
+    // ...but a cancellation still releases it.
+    expect(deriveStatus("CLOSED - Not available", "CANCELLED", "BOOKING")).toBe("CANCELLED");
   });
 
-  it("falls back to UNKNOWN", () => {
+  it("falls back to UNKNOWN (non-Booking, unrecognised summary)", () => {
     expect(deriveStatus("Something odd", null, "AIRBNB")).toBe("UNKNOWN");
-    expect(deriveStatus(null, null, "BOOKING")).toBe("UNKNOWN");
+    expect(deriveStatus(null, null, "AIRBNB")).toBe("UNKNOWN");
   });
 });
 

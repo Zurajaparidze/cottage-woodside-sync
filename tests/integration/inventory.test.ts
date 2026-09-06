@@ -136,6 +136,24 @@ describe.skipIf(!hasTestDb)("buildInventory (integration)", () => {
     expect(room2.occupiedBy).toMatchObject({ category: "MANUAL_BLOCK", source: "MANUAL", countsAsUnavailable: true });
   });
 
+  it("a Booking.com 'CLOSED - Not available' event counts as a real reservation (feed is availability-only)", async () => {
+    const { listingIds, roomIds } = await seedTopology(prisma);
+    const day = plusDays(55);
+    // Booking.com labels every event this way — booking or hold, indistinguishable.
+    const dirty = await ingest(
+      listingIds["bk-3"]!,
+      icalWith({ uid: "bk-closed-1@booking.com", start: day, end: plusDays(58), summary: "CLOSED - Not available", prodid: "-//Booking.com//EN" }),
+    );
+    await finalizeCanonical(prisma, dirty);
+
+    const result = await buildInventory(prisma, dayRange(day));
+    const { availableCount, rooms } = result.days[0]!;
+    expect(availableCount).toBe(4); // room 3 IS taken — must not show as sellable
+
+    const room3 = rooms.find((r) => r.roomId === roomIds["room-3"])!;
+    expect(room3.occupiedBy).toMatchObject({ category: "INDIVIDUAL", source: "BOOKING", countsAsUnavailable: true });
+  });
+
   it("an ambiguous imported 'not available' block is shown but does NOT reduce availableCount", async () => {
     const { listingIds, roomIds } = await seedTopology(prisma);
     const day = plusDays(60);
