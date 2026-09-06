@@ -453,6 +453,7 @@ function PropertyPanel({ config, onChanged }: { config: Record<string, unknown>;
     const body: Record<string, unknown> = {
       name: form.name,
       timezone: form.timezone,
+      outboundSyncEnabled: Boolean(form.outboundSyncEnabled),
     };
     for (const f of NUM_FIELDS) body[f.key] = Number(form[f.key]);
     for (const f of BOOL_FIELDS) body[f.key] = Boolean(form[f.key]);
@@ -471,8 +472,30 @@ function PropertyPanel({ config, onChanged }: { config: Record<string, unknown>;
     }
   }
 
+  const outboundOn = Boolean(form.outboundSyncEnabled);
   return (
     <Card className="p-4">
+      <div
+        className={cn(
+          "mb-4 rounded-lg border p-3",
+          outboundOn ? "border-ok/50 bg-ok/10" : "border-warn/50 bg-warn/10",
+        )}
+      >
+        <label className="flex items-center gap-2 text-sm font-semibold text-ink">
+          <input
+            type="checkbox"
+            checked={outboundOn}
+            onChange={(e) => setForm({ ...form, outboundSyncEnabled: e.target.checked })}
+          />
+          Outbound sync enabled
+        </label>
+        <p className="mt-1 text-xs text-ink-muted">
+          When off (the default), every <span className="font-mono">/ical/*</span> feed served to Airbnb / Booking.com is
+          an empty, fully-available calendar — nothing gets blocked externally no matter what the internal availability
+          says. Inbound sync and all dashboard views keep working. Turn on only once the feed URLs are wired up
+          correctly and you want real blocked dates to propagate.
+        </p>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Property name">
           <input className={inputCls} value={String(form.name ?? "")} onChange={(e) => setForm({ ...form, name: e.target.value })} />

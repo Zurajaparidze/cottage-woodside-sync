@@ -51,6 +51,15 @@ export function OverviewView({ data }: { data: Overview }) {
         </div>
       </header>
 
+      {!data.outboundSyncEnabled ? (
+        <div className="rounded-lg border border-warn/50 bg-warn/10 px-3 py-2.5 text-sm text-warn">
+          <span className="font-semibold">Outbound sync is PAUSED.</span> Every calendar feed served to Airbnb and
+          Booking.com is empty (fully available) right now, whatever the internal availability shows. Inbound sync,
+          canonical availability, and these dashboard views are unaffected. Turn it back on in{" "}
+          <span className="font-medium">Settings → Property</span> when you&apos;re ready.
+        </div>
+      ) : null}
+
       {msg ? <p className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink">{msg}</p> : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

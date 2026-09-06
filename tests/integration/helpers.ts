@@ -117,7 +117,14 @@ const LISTINGS: LDef[] = [
 
 export async function seedTopology(prisma: PrismaClient): Promise<SeededTopology> {
   await prisma.propertyConfig.create({
-    data: { id: "singleton", name: "Test Property", timezone: "Asia/Tbilisi", pollIntervalSeconds: 180 },
+    data: {
+      id: "singleton",
+      name: "Test Property",
+      timezone: "Asia/Tbilisi",
+      pollIntervalSeconds: 180,
+      // Exercise the normal (live) path by default; the paused-mode tests flip this off explicitly.
+      outboundSyncEnabled: true,
+    },
   });
 
   const roomIds = {} as SeededTopology["roomIds"];

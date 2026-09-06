@@ -199,4 +199,68 @@ describe.skipIf(!hasTestDb)("outbound feeds (integration)", () => {
     expect((await call("airbnb", token)).status).toBe(404); // right token, wrong platform
     expect((await call("booking", "nope-not-a-real-token")).status).toBe(404);
   });
+
+  it("paused outbound sync: every feed serves an empty (fully-available) calendar regardless of canonical blocks", async () => {
+    const { listingIds } = await seedTopology(prisma);
+    const start = plusDays(15);
+    const end = plusDays(19);
+
+    // Real canonical blocks exist for room 1 across every covering listing.
+    const dirty = await ingest(
+      listingIds["bk-1"]!,
+      icalWith({ uid: "paused-b1@booking.com", start, end, summary: "Reserved", prodid: "-//Booking.com//EN" }),
+    );
+    await finalizeCanonical(prisma, dirty);
+    expect(await prisma.availabilityBlock.count()).toBeGreaterThan(0);
+    expect((await prisma.generatedFeed.findUniqueOrThrow({ where: { listingId: listingIds["bk-1"]! } })).ranges).toEqual([
+      { start, end },
+    ]);
+
+    const tokenFor = async (key: string) =>
+      (await prisma.listingMapping.findUniqueOrThrow({ where: { id: listingIds[key]! }, select: { outboundToken: true } }))
+        .outboundToken;
+    const call = (platform: string, tok: string, headers: Record<string, string> = {}) =>
+      icalGET(new NextRequest(`http://localhost/ical/${platform}/${tok}.ics`, { headers }), {
+        params: Promise.resolve({ platform, token: `${tok}.ics` }),
+      });
+
+    // Live: the real blocked range goes out.
+    const bk1 = await tokenFor("bk-1");
+    const live = await call("booking", bk1);
+    expect(await live.text()).toMatch(/BEGIN:VEVENT/);
+    const liveEtag = live.headers.get("etag")!;
+
+    // Pause.
+    await prisma.propertyConfig.updateMany({ data: { outboundSyncEnabled: false } });
+
+    for (const [platform, key] of [
+      ["booking", "bk-1"],
+      ["airbnb", "abnb-1"],
+      ["airbnb", "abnb-lodge"],
+    ] as const) {
+      const res = await call(platform, await tokenFor(key));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toContain("text/calendar");
+      expect(res.headers.get("x-outbound-sync")).toBe("paused");
+      const body = await res.text();
+      expect(body).toContain("BEGIN:VCALENDAR");
+      expect(body).not.toMatch(/BEGIN:VEVENT/); // nothing blocked
+      expect(parseIcal(body, { timezone: "Asia/Tbilisi", platform: platform === "airbnb" ? "AIRBNB" : "BOOKING" })).toEqual([]);
+    }
+
+    // Etag flipped, and is stable / 304-able while paused.
+    const pausedRes = await call("booking", bk1);
+    const pausedEtag = pausedRes.headers.get("etag")!;
+    expect(pausedEtag).not.toBe(liveEtag);
+    expect((await call("booking", bk1, { "if-none-match": pausedEtag })).status).toBe(304);
+
+    // A bogus token still 404s even while paused.
+    expect((await call("booking", "not-a-real-token")).status).toBe(404);
+
+    // Un-pause: the real feed comes straight back (GeneratedFeed was never touched).
+    await prisma.propertyConfig.updateMany({ data: { outboundSyncEnabled: true } });
+    const resumed = await call("booking", bk1);
+    expect(await resumed.text()).toMatch(/BEGIN:VEVENT/);
+    expect(resumed.headers.get("etag")).toBe(liveEtag);
+  });
 });

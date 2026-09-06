@@ -11,6 +11,13 @@ const PLATFORMS: Record<string, "AIRBNB" | "BOOKING"> = { airbnb: "AIRBNB", book
 const RATE_LIMIT = 120;
 const RATE_WINDOW_MS = 5 * 60_000;
 
+// Served for every valid feed URL while PropertyConfig.outboundSyncEnabled is
+// false: a well-formed, empty (fully-available) calendar. Nothing internal is
+// consulted, so no canonical block can ever leak out.
+const PAUSED_BODY = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//woodside-sync//outbound-paused//EN", "CALSCALE:GREGORIAN", "END:VCALENDAR"].join("\r\n") + "\r\n";
+const PAUSED_ETAG = '"outbound-paused"';
+const PAUSED_LAST_MODIFIED = new Date(0).toUTCString();
+
 export async function GET(
   req: NextRequest,
   ctx: { params: Promise<{ platform: string; token: string }> },
@@ -34,6 +41,26 @@ export async function GET(
     select: { id: true, platform: true, isActive: true },
   });
   if (!listing || listing.platform !== expectedPlatform) return notFound();
+
+  // Safety switch: while outbound sync is paused, every valid feed URL serves an
+  // empty (fully-available) calendar. Canonical state is never consulted.
+  const cfg = await prisma.propertyConfig.findFirst({ select: { outboundSyncEnabled: true } });
+  if (!cfg?.outboundSyncEnabled) {
+    if (req.headers.get("if-none-match") === PAUSED_ETAG) {
+      return new NextResponse(null, { status: 304, headers: { ETag: PAUSED_ETAG } });
+    }
+    return new NextResponse(PAUSED_BODY, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/calendar; charset=utf-8",
+        "Cache-Control": "no-cache, must-revalidate",
+        ETag: PAUSED_ETAG,
+        "Last-Modified": PAUSED_LAST_MODIFIED,
+        "Content-Disposition": 'inline; filename="woodside.ics"',
+        "X-Outbound-Sync": "paused",
+      },
+    });
+  }
 
   let feed = await prisma.generatedFeed.findUnique({
     where: { listingId: listing.id },

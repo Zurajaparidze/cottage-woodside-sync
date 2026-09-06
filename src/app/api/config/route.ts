@@ -30,6 +30,7 @@ const schema = z.object({
   unknownStatusBlocks: z.boolean().optional(),
   poolAutoReallocateProvisional: z.boolean().optional(),
   truncatedFeedDropPct: z.number().int().min(10).max(95).optional(),
+  outboundSyncEnabled: z.boolean().optional(),
 });
 
 export async function PATCH(req: NextRequest) {

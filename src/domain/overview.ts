@@ -32,6 +32,8 @@ export interface Overview {
   now: string;
   timezone: string;
   pollIntervalSeconds: number;
+  /** false = every /ical/* outbound feed is serving an empty (fully-available) calendar. */
+  outboundSyncEnabled: boolean;
   propagation: { toAirbnb: string; toBooking: string; note: string };
   overallHealth: Health;
   openConflicts: number;
@@ -170,6 +172,7 @@ export async function buildOverview(prisma: PrismaClient): Promise<Overview> {
     now: new Date().toISOString(),
     timezone,
     pollIntervalSeconds: pollSeconds,
+    outboundSyncEnabled: cfg?.outboundSyncEnabled ?? false,
     propagation: {
       toAirbnb: "≈ 0–3 h",
       toBooking: "≈ 0–4 h (tail to 24 h)",
