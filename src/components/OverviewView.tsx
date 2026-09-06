@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, DoorOpen, GaugeCircle, Percent, TriangleAlert } from "lucide-react";
+import { CheckCircle2, DoorOpen, GaugeCircle, LineChart, Newspaper, Percent, TriangleAlert } from "lucide-react";
 import { apiFetch, timeAgo } from "@/components/ui";
 import {
   AlertCard,
@@ -11,6 +11,7 @@ import {
   ChannelBadge,
   ConflictCard,
   MetricCard,
+  RoadmapCard,
   RoomCard,
   SectionHeading,
   StatusBadge,
@@ -229,6 +230,38 @@ export function OverviewView({ data: d }: { data: CommandCenter }) {
               </dl>
             </Surface>
           ))}
+        </div>
+      </section>
+
+      {/* ── Roadmap (placeholders — no data source yet) ── */}
+      <section>
+        <SectionHeading
+          title="Roadmap"
+          hint="Planned — no data source is connected yet, so nothing is shown rather than guessed"
+        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <RoadmapCard
+            title="Mestia Market Intelligence"
+            icon={LineChart}
+            description="Once a market data source is connected, this will show how this property's rates and open dates compare to similar cabins around Mestia, and flag high-demand windows worth pricing into."
+            willShow={[
+              "Comparable nightly rates for similar cabins nearby",
+              "Area demand & search-interest trend",
+              "High-demand date windows to price up",
+              "Suggested minimum-stay adjustments",
+            ]}
+          />
+          <RoadmapCard
+            title="Platform Updates"
+            icon={Newspaper}
+            description="Airbnb and Booking.com host announcements that affect this property — policy, payout timing, and calendar-sync / API changes. No feed is wired up yet, so nothing is listed."
+            willShow={[
+              "Airbnb host policy & payout changes",
+              "Booking.com extranet / connectivity notices",
+              "iCal & API deprecations that affect sync",
+              "Regional short-let regulation updates",
+            ]}
+          />
         </div>
       </section>
     </div>

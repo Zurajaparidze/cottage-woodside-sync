@@ -22,6 +22,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Info,
+  Lock,
   type LucideIcon,
   XCircle,
 } from "lucide-react";
@@ -534,6 +535,53 @@ export function RoomCard({
         )}
       </div>
     </Link>
+  );
+}
+
+/* ─────────────────────────── RoadmapCard ───────────────────────────
+   A deliberately non-authoritative placeholder for a feature with no data
+   source yet: dashed border, faded fill, all-muted text, a "Not yet
+   connected" badge, and a "Coming soon" chip. Never renders numbers. */
+
+export function RoadmapCard({
+  title,
+  icon: Icon,
+  description,
+  willShow,
+}: {
+  title: string;
+  icon: LucideIcon;
+  description: string;
+  /** example signal types this will eventually surface — plain text, never values */
+  willShow?: string[];
+}) {
+  return (
+    <div className="rounded-2xl border border-dashed border-border bg-surface-sunken/50 p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span className="grid h-9 w-9 place-items-center rounded-xl border border-dashed border-border text-ink-subtle">
+            <Icon className="h-4 w-4" strokeWidth={2} />
+          </span>
+          <div className="font-display text-[15px] font-medium text-ink-subtle">{title}</div>
+        </div>
+        <StatusBadge tone="roadmap">Roadmap</StatusBadge>
+      </div>
+      <p className="mt-3.5 text-sm text-ink-subtle">{description}</p>
+      {willShow?.length ? (
+        <ul className="mt-3 space-y-1.5">
+          {willShow.map((s) => (
+            <li key={s} className="flex items-start gap-2 text-xs text-ink-subtle">
+              <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-ink-subtle/60" />
+              {s}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-subtle">
+        <Lock className="h-3 w-3" strokeWidth={2.25} />
+        Coming soon
+      </div>
+    </div>
   );
 }
 
