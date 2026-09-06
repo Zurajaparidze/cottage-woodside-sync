@@ -1,207 +1,247 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Overview } from "@/domain/overview";
-import { apiFetch, Button, Card, CardHead, Dot, Pill, cn, timeAgo } from "@/components/ui";
+import { CheckCircle2, DoorOpen, GaugeCircle, Percent, TriangleAlert } from "lucide-react";
+import { apiFetch, timeAgo } from "@/components/ui";
+import {
+  AlertCard,
+  Brief,
+  ChannelBadge,
+  ConflictCard,
+  MetricCard,
+  RoomCard,
+  SectionHeading,
+  StatusBadge,
+  Surface,
+  cn,
+  type Tone,
+} from "@/components/ds";
+import type { CommandCenter } from "@/domain/commandCenter";
 
-export function OverviewView({ data }: { data: Overview }) {
+const HEALTH_TONE: Record<"healthy" | "degraded" | "error", Tone> = {
+  healthy: "healthy",
+  degraded: "highlight",
+  error: "critical",
+};
+const HEALTH_WORD: Record<"healthy" | "degraded" | "error", string> = {
+  healthy: "Healthy",
+  degraded: "Degraded",
+  error: "Attention",
+};
+
+function statement(d: CommandCenter): string {
+  const parts: string[] = [];
+  parts.push(
+    d.totalRooms === 0
+      ? "No rooms configured yet."
+      : d.availableToday <= 0
+        ? "Full house tonight."
+        : d.availableToday === 1
+          ? "One room open tonight."
+          : `${d.availableToday} rooms open tonight.`,
+  );
+  if (d.openConflicts > 0)
+    parts.push(`${d.openConflicts} booking ${d.openConflicts === 1 ? "conflict" : "conflicts"} to resolve.`);
+  if (!d.outboundSyncEnabled) parts.push("Outbound sync is paused.");
+  if (d.feedIssues.length)
+    parts.push(
+      d.feedIssues.length === 1 ? "One feed needs attention." : `${d.feedIssues.length} feeds need attention.`,
+    );
+  return parts.join(" ");
+}
+
+export function OverviewView({ data: d }: { data: CommandCenter }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
 
-  async function run(key: string, url: string) {
-    setBusy(key);
-    setMsg(null);
+  async function resolveConflict(id: string) {
+    setBusy(`c:${id}`);
     try {
-      const r = await apiFetch<{ ran?: boolean; feedsSucceeded?: number; feedsAttempted?: number; changesDetected?: number; skippedReason?: string }>(
-        url,
-        { method: "POST" },
-      );
-      setMsg(
-        r.ran === false
-          ? `Skipped: ${r.skippedReason ?? "a sync is already running"}`
-          : `Synced ${r.feedsSucceeded ?? 0}/${r.feedsAttempted ?? 0} feed(s), ${r.changesDetected ?? 0} change(s).`,
-      );
+      await apiFetch(`/api/conflicts/${id}`, { method: "PATCH", body: JSON.stringify({ status: "RESOLVED" }) });
       router.refresh();
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Failed");
+    } catch {
+      /* surfaced on the conflicts screen */
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function retryFeed(id: string) {
+    setBusy(`f:${id}`);
+    try {
+      await apiFetch(`/api/listings/${id}/sync`, { method: "POST" });
+      router.refresh();
+    } catch {
+      /* stays flagged until it succeeds */
     } finally {
       setBusy(null);
     }
   }
 
-  const airbnb = data.listings.filter((l) => l.platform === "AIRBNB");
-  const booking = data.listings.filter((l) => l.platform === "BOOKING");
+  const dateLabel = new Date(`${d.todayIso}T00:00:00`).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+  const hasAlerts = d.conflicts.length > 0 || d.feedIssues.length > 0 || !d.outboundSyncEnabled;
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-xl font-bold text-ink">Overview</h1>
-          <p className="mt-0.5 text-sm text-ink-muted">
-            {data.timezone} · polling every {Math.round(data.pollIntervalSeconds / 60)} min
-          </p>
+    <div className="space-y-9">
+      <Brief
+        eyebrow={`${dateLabel} · ${d.timezone}`}
+        title={statement(d)}
+        stats={[
+          { label: `Occupancy · next ${d.horizonDays}d`, value: `${d.occupancyPct}%` },
+          { label: "Available tonight", value: `${Math.max(0, d.availableToday)} / ${d.totalRooms}` },
+        ]}
+      />
+
+      {/* ── KPI row ── */}
+      <section>
+        <SectionHeading
+          title="At a glance"
+          hint={
+            d.lastSync
+              ? `Last sync ${timeAgo(d.lastSync.atIso)} · ${d.lastSync.feedsSucceeded}/${d.lastSync.feedsAttempted} feeds · ${d.lastSync.changesDetected} change(s)`
+              : "No sync recorded yet"
+          }
+        />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricCard
+            label="Sync health"
+            icon={GaugeCircle}
+            tone={HEALTH_TONE[d.syncHealth.status]}
+            emphasize
+            value={HEALTH_WORD[d.syncHealth.status]}
+            sub={`${d.syncHealth.okFeeds} / ${d.syncHealth.totalFeeds} feeds ok`}
+          />
+          <MetricCard
+            label="Open conflicts"
+            icon={TriangleAlert}
+            tone={d.openConflicts > 0 ? "critical" : "healthy"}
+            emphasize
+            value={d.openConflicts}
+            sub={d.openConflicts > 0 ? "needs resolution" : "none"}
+            href="/conflicts"
+          />
+          <MetricCard
+            label={`Occupancy · ${d.horizonDays}d`}
+            icon={Percent}
+            tone="highlight"
+            value={`${d.occupancyPct}%`}
+            sub={`${d.occupiedRoomNights} of ${d.totalRoomNights} room-nights`}
+            href="/inventory"
+          />
+          <MetricCard
+            label="Occupied today"
+            icon={DoorOpen}
+            tone="neutral"
+            value={`${d.occupiedToday} / ${d.totalRooms}`}
+            sub={`${Math.max(0, d.availableToday)} available`}
+            href="/inventory"
+          />
         </div>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => router.refresh()}>Refresh</Button>
-          <Button variant="primary" loading={busy === "all"} onClick={() => run("all", "/api/sync")}>
-            Sync all now
-          </Button>
-        </div>
-      </header>
+      </section>
 
-      {!data.outboundSyncEnabled ? (
-        <div className="rounded-lg border border-warn/50 bg-warn/10 px-3 py-2.5 text-sm text-warn">
-          <span className="font-semibold">Outbound sync is PAUSED.</span> Every calendar feed served to Airbnb and
-          Booking.com is empty (fully available) right now, whatever the internal availability shows. Inbound sync,
-          canonical availability, and these dashboard views are unaffected. Turn it back on in{" "}
-          <span className="font-medium">Settings → Property</span> when you&apos;re ready.
-        </div>
-      ) : null}
+      {/* ── Critical alerts ── */}
+      <section>
+        <SectionHeading title="Needs attention" hint={hasAlerts ? "Ordered by urgency" : undefined} />
+        {hasAlerts ? (
+          <div className="space-y-4">
+            {d.conflicts.map((c) => (
+              <ConflictCard
+                key={c.id}
+                conflict={{
+                  id: c.id,
+                  roomName: c.roomName,
+                  overlapStart: c.overlapStart,
+                  overlapEnd: c.overlapEnd,
+                  detectedAt: timeAgo(c.detectedAtIso),
+                  sideA: c.sideA,
+                  sideB: c.sideB,
+                }}
+                onResolve={resolveConflict}
+                resolving={busy === `c:${c.id}`}
+              />
+            ))}
+            {!d.outboundSyncEnabled ? (
+              <AlertCard
+                tone="warning"
+                title="Outbound sync is paused"
+                what="Airbnb and Booking.com are being served an empty calendar — real blocks do not propagate to the channels."
+                why="a genuine reservation on one platform will not block the other while this is off."
+                action={{ label: "Open Settings", href: "/settings" }}
+              />
+            ) : null}
+            {d.feedIssues.map((f) => (
+              <AlertCard
+                key={f.listingId}
+                tone="critical"
+                title={`${f.platform === "AIRBNB" ? "Airbnb" : "Booking.com"} feed failing — ${f.listingName}`}
+                what={`${f.error}${f.consecutiveFailures > 1 ? ` (${f.consecutiveFailures} consecutive)` : ""}. Last success ${f.lastSuccessAtIso ? timeAgo(f.lastSuccessAtIso) : "never"}.`}
+                why="new reservations on this listing are not being imported."
+                action={{ label: "Retry now", onClick: () => retryFeed(f.listingId), loading: busy === `f:${f.listingId}` }}
+              />
+            ))}
+          </div>
+        ) : (
+          <Surface className="flex items-center gap-2.5 p-4 text-sm text-ink-muted">
+            <CheckCircle2 className="h-4 w-4 text-sage" strokeWidth={2.25} />
+            No conflicts, no failing feeds, outbound sync is live.
+          </Surface>
+        )}
+      </section>
 
-      {msg ? <p className="rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink">{msg}</p> : null}
+      {/* ── Room status grid ── */}
+      <section>
+        <SectionHeading
+          title="Rooms"
+          hint={`Occupancy over the next ${d.horizonDays} days, from canonical availability`}
+        />
+        {d.rooms.length ? (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {d.rooms.map((r) => (
+              <RoomCard key={r.id} name={r.name} days={r.days} channels={r.channels} href="/calendar" />
+            ))}
+          </div>
+        ) : (
+          <Surface className="p-4 text-sm text-ink-muted">No rooms configured — add them in Settings → Rooms.</Surface>
+        )}
+      </section>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Sync health">
-          <span className="inline-flex items-center gap-2 text-lg font-semibold capitalize">
-            <Dot tone={data.overallHealth} />
-            {data.overallHealth === "error" ? "attention" : data.overallHealth}
-          </span>
-        </Stat>
-        <Stat label="Open conflicts">
-          <span className={cn("text-lg font-semibold", data.openConflicts > 0 ? "text-crit" : "text-ink")}>
-            {data.openConflicts}
-          </span>
-        </Stat>
-        <Stat label="Last sync">
-          {data.lastSync ? (
-            <span className="text-sm">
-              <span className="font-semibold">{timeAgo(data.lastSync.at)}</span>
-              <span className="text-ink-muted">
-                {" "}
-                · {data.lastSync.feedsSucceeded}/{data.lastSync.feedsAttempted} ok · {data.lastSync.changesDetected} chg
-              </span>
-            </span>
-          ) : (
-            <span className="text-sm text-ink-muted">never</span>
-          )}
-        </Stat>
-        <Stat label="Est. propagation window">
-          <span className="text-sm">
-            Airbnb <b className="tabular">{data.propagation.toAirbnb}</b> · Booking{" "}
-            <b className="tabular">{data.propagation.toBooking}</b>
-          </span>
-        </Stat>
-      </div>
-
-      <p className="text-xs text-ink-muted">{data.propagation.note}</p>
-
-      <Card>
-        <CardHead title="Rooms" sub="Canonical availability unit. Health rolls up from the listings covering each room." />
-        <div className="divide-y divide-line">
-          {data.rooms.map((r) => (
-            <div key={r.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-              <span className="inline-flex items-center gap-2">
-                <Dot tone={r.health} />
-                <span className="font-medium text-ink">{r.name}</span>
-              </span>
-              <span className="text-ink-muted tabular">
-                {r.reservedNights30} reserved night{r.reservedNights30 === 1 ? "" : "s"}
-                {r.otherBlockedNights30 > 0 ? (
-                  <> · {r.otherBlockedNights30} other blocked</>
-                ) : null}{" "}
-                / next 30d
-              </span>
-            </div>
+      {/* ── Channel status ── */}
+      <section>
+        <SectionHeading title="Channels" hint="Connection health per platform, from feed state" />
+        <div className="grid gap-4 sm:grid-cols-2">
+          {d.channels.map((c) => (
+            <Surface key={c.platform} className="p-5">
+              <div className="flex items-center justify-between">
+                <ChannelBadge channel={c.platform} size="md" />
+                <StatusBadge tone={HEALTH_TONE[c.status]} dot>
+                  {c.status === "healthy" ? "Connected" : c.status === "degraded" ? "Stale" : "Error"}
+                </StatusBadge>
+              </div>
+              <dl className="mt-4 grid grid-cols-3 gap-3">
+                <ChannelStat label="Listings" value={c.listings} />
+                <ChannelStat label="Failing" value={c.failing} bad={c.failing > 0} />
+                <ChannelStat label="Last sync" value={c.lastSuccessAtIso ? timeAgo(c.lastSuccessAtIso) : "never"} />
+              </dl>
+            </Surface>
           ))}
         </div>
-      </Card>
-
-      <ListingTable
-        title="Airbnb listings"
-        rows={airbnb}
-        busy={busy}
-        onSync={(id) => run(id, `/api/listings/${id}/sync`)}
-      />
-      <ListingTable
-        title="Booking.com room-types"
-        rows={booking}
-        busy={busy}
-        onSync={(id) => run(id, `/api/listings/${id}/sync`)}
-      />
+      </section>
     </div>
   );
 }
 
-function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+function ChannelStat({ label, value, bad }: { label: string; value: ReactNode; bad?: boolean }) {
   return (
-    <Card className="px-4 py-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-ink-muted">{label}</div>
-      <div className="mt-1.5 text-ink">{children}</div>
-    </Card>
-  );
-}
-
-function ListingTable({
-  title,
-  rows,
-  busy,
-  onSync,
-}: {
-  title: string;
-  rows: Overview["listings"];
-  busy: string | null;
-  onSync: (id: string) => void;
-}) {
-  if (rows.length === 0) return null;
-  return (
-    <Card>
-      <CardHead title={title} />
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] text-sm">
-          <thead>
-            <tr className="border-b border-line text-left text-[11px] uppercase tracking-wide text-ink-muted">
-              <th className="px-4 py-2 font-semibold">Listing</th>
-              <th className="px-4 py-2 font-semibold">Rooms</th>
-              <th className="px-4 py-2 font-semibold">In feed</th>
-              <th className="px-4 py-2 font-semibold">Last ok</th>
-              <th className="px-4 py-2 font-semibold">Next fetch</th>
-              <th className="px-4 py-2 font-semibold">Outbound</th>
-              <th className="px-4 py-2" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {rows.map((l) => (
-              <tr key={l.id} className={cn(!l.isActive && "opacity-50")}>
-                <td className="px-4 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <Dot tone={l.health} />
-                    <span className="font-medium text-ink">{l.listingName}</span>
-                    {l.allocationMode === "POOL" ? <Pill tone="pine">pool</Pill> : null}
-                    {!l.isActive ? <Pill>paused</Pill> : null}
-                  </div>
-                  {l.feed?.lastError ? <div className="mt-0.5 text-xs text-crit">{l.feed.lastError}</div> : null}
-                </td>
-                <td className="px-4 py-2.5 text-xs text-ink-muted">{l.rooms.map((r) => r.name.split(" — ")[0]).join(", ")}</td>
-                <td className="px-4 py-2.5 tabular text-ink-muted">{l.feed?.lastEventCount ?? "—"}</td>
-                <td className="px-4 py-2.5 text-ink-muted">{timeAgo(l.feed?.lastSuccessAt ?? null)}</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  {l.feed?.nextFetchAt ? timeAgo(l.feed.nextFetchAt) : "—"}
-                </td>
-                <td className="px-4 py-2.5 text-xs text-ink-muted">
-                  {l.outbound ? `${l.outbound.rangeCount} range(s) · ${timeAgo(l.outbound.generatedAt)}` : "not built"}
-                </td>
-                <td className="px-4 py-2.5 text-right">
-                  <Button loading={busy === l.id} onClick={() => onSync(l.id)}>
-                    Sync now
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
+    <div>
+      <dd className={cn("font-display text-xl font-medium leading-none tabular-nums", bad ? "text-danger" : "text-ink")}>
+        {value}
+      </dd>
+      <dt className="mt-1.5 text-[11px] font-medium uppercase tracking-[0.1em] text-ink-subtle">{label}</dt>
+    </div>
   );
 }

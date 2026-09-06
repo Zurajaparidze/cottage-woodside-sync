@@ -10,7 +10,7 @@ test("operator smoke: login → add listing → calendar → manual sync", async
 
   // First hit compiles the dash layout + shell on the dev server — allow for it.
   await expect(page).toHaveURL("/", { timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "At a glance" })).toBeVisible({ timeout: 15_000 });
 
   // --- add a listing via Settings ---
   await page.getByRole("link", { name: "Settings" }).click();
@@ -29,8 +29,7 @@ test("operator smoke: login → add listing → calendar → manual sync", async
   await expect(page.getByText(/Booking\.com/)).toBeVisible();
   await expect(page.getByText(/avail|Sold out/).first()).toBeVisible();
 
-  // --- manual sync from Overview ---
-  await page.getByRole("link", { name: "Overview" }).click();
-  await page.getByRole("button", { name: "Sync now" }).first().click();
-  await expect(page.getByText(/feed\(s\)|Skipped|change\(s\)/)).toBeVisible({ timeout: 30_000 });
+  // --- manual sync from the global header ---
+  await page.getByRole("button", { name: "Sync all" }).click();
+  await expect(page.getByText(/feed\(s\)|feeds|Skipped|change\(s\)/)).toBeVisible({ timeout: 30_000 });
 });

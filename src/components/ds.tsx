@@ -457,7 +457,11 @@ export function SyncStatusIndicator({
   const map = {
     healthy: { dot: "bg-sage", ring: "bg-sage", label: "All systems healthy" },
     degraded: { dot: "bg-ochre", ring: "bg-ochre", label: `${issues} feed${issues === 1 ? "" : "s"} degraded` },
-    error: { dot: "bg-danger", ring: "bg-danger", label: `${issues} issue${issues === 1 ? "" : "s"} need attention` },
+    error: {
+      dot: "bg-danger",
+      ring: "bg-danger",
+      label: issues === 1 ? "1 issue needs attention" : `${issues} issues need attention`,
+    },
   }[status];
   return (
     <span
