@@ -5,6 +5,7 @@ import { buildRevenueOverview } from "@/domain/revenue";
 import { OverviewView } from "@/components/OverviewView";
 import { OverviewAnalyticsSection } from "@/components/OverviewAnalyticsSection";
 import { RecommendedActionsSection } from "@/components/RecommendedActionsSection";
+import { PricingHeatmap } from "@/components/PricingHeatmap";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,7 @@ export default async function OverviewPage() {
       <OverviewView data={commandCenter} />
       <OverviewAnalyticsSection data={analytics} />
       <RecommendedActionsSection data={revenue} />
+      <PricingHeatmap data={revenue} />
     </>
   );
 }
