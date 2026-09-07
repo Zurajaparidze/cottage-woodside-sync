@@ -187,6 +187,154 @@ model AvailabilitySnapshot {
   @@index([snapshotRunId])
 }
 
+// ─────────────────────── revenue: manual prices + recommendations (Phase 2) ───────────────────────
+
+/// Manual admin-entered price for a room. The ONLY source of "current price" —
+/// never inferred from iCal. A row with null start/end is the room's BASE price;
+/// a row with a [startDate, endDate) range is an override for those nights.
+/// Overlapping overrides resolve to the most-recently-updated one.
+model RoomPrice {
+  id          String    @id @default(cuid())
+  roomId      String
+  room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  /// price in the property currency's minor units (e.g. cents)
+  amountMinor Int
+  startDate   DateTime? @db.Date // null => base price
+  endDate     DateTime? @db.Date // null => base price; exclusive
+  note        String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([roomId])
+  @@index([roomId, startDate, endDate])
+}
+
+/// increase / decrease / hold / investigate. HOLD is reserved (the engine does
+/// not currently emit it — a "hold" day is shown on the heatmap as priced +
+/// available with no open action, to keep the approval queue free of no-ops).
+enum RecommendationKind {
+  INCREASE_PRICE
+  DECREASE_PRICE
+  HOLD
+  INVESTIGATE
+}
+
+enum RecommendationStatus {
+  PENDING
+  APPROVED
+  DISMISSED
+  APPLIED_EXTERNALLY
+}
+
+enum RecommendationConfidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum RecommendationActionKind {
+  GENERATED
+  APPROVED
+  DISMISSED
+  MARKED_APPLIED
+  REOPENED
+  SUPERSEDED
+}
+
+/// One deterministic revenue recommendation for a room/date span. Every price,
+/// date and number is traceable to `signals` (checked by validateRecommendationDraft
+/// before persistence). Idempotent across daily regens via `fingerprint`.
+model Recommendation {
+  id          String               @id @default(cuid())
+  /// sha256(detector | roomId | stayDateStart | stayDateEnd) — stable across regens
+  fingerprint String               @unique
+  detector    String // weak_demand | orphan_night | last_minute | strong_own_pace | price_inconsistency
+  kind        RecommendationKind
+  status      RecommendationStatus @default(PENDING)
+
+  /// null => property-wide; roomId is stored plain (no FK) + roomName snapshotted
+  roomId        String?
+  roomName      String?
+  stayDateStart DateTime @db.Date
+  stayDateEnd   DateTime @db.Date // exclusive
+
+  currentAmountMinor        Int? // null => "not set"
+  recommendedMinMinor       Int? // null => "Estimate unavailable"
+  recommendedMaxMinor       Int?
+  estimateUnavailableReason String?
+
+  confidence      RecommendationConfidence
+  confidenceScore Float // 0..1, transparent formula — see src/domain/revenue/config.ts
+
+  /// structured evidence the recommendation was built from (feature values + which
+  /// detector fired + thresholds). Every claim in `reasons` must be traceable here.
+  signals Json
+  reasons String[]
+
+  impactMinMinor   Int?
+  impactMaxMinor   Int?
+  impactDisclaimer String
+
+  generatedAt    DateTime @default(now())
+  expiresAt      DateTime
+  supersededById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  actions RecommendationAction[]
+
+  @@index([status])
+  @@index([stayDateStart])
+  @@index([generatedAt])
+  @@index([expiresAt])
+}
+
+/// Simple audit log: who / when / what for every recommendation state change.
+model RecommendationAction {
+  id               String                   @id @default(cuid())
+  recommendationId String
+  recommendation   Recommendation           @relation(fields: [recommendationId], references: [id], onDelete: Cascade)
+  kind             RecommendationActionKind
+  note             String?
+  actorUserId      String? // the single admin for now
+  actorEmail       String?
+  createdAt        DateTime                 @default(now())
+
+  @@index([recommendationId])
+  @@index([createdAt])
+}
+
+enum DailyBriefStatus {
+  OK // the AI produced schema-valid, evidence-traceable output
+  FALLBACK // AI failed or its output failed validation — deterministic fallback shown
+  SKIPPED // no ANTHROPIC_API_KEY configured — deterministic fallback shown
+}
+
+/// The AI "Today's Revenue Brief". Idempotent per Asia/Tbilisi civil date. Every
+/// price / date / number in the persisted fields has been checked against the
+/// evidence context (validateBriefOutput) before being stored.
+model DailyBrief {
+  id                   String           @id @default(cuid())
+  briefDate            DateTime         @db.Date
+  status               DailyBriefStatus
+  model                String?
+  headline             String?
+  topActions           Json? // [{ text, recommendationId | null }]
+  opportunitySummary   String?
+  freshnessNote        String?
+  /// always present — the paused-outbound operational fact, surfaced ahead of any revenue point
+  outboundPausedNotice String
+  validationError      String?
+  contextHash          String?
+  generatedAt          DateTime         @default(now())
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  @@unique([briefDate])
+  @@index([generatedAt])
+}
+
 enum NotificationKind {
   SYNC_FAILURE
   INVALID_FEED
@@ -206,6 +354,8 @@ model PropertyConfig {
   id                            String   @id @default(cuid())
   name                          String
   timezone                      String   @default("Asia/Tbilisi")
+  /// ISO 4217 code for manual room prices and revenue figures (display + parsing only)
+  currency                      String   @default("USD")
   pollIntervalSeconds           Int      @default(180)
   minStayDefault                Int?
   bufferDaysBefore              Int      @default(0)
@@ -238,6 +388,7 @@ model Room {
   reservations       Reservation[]
   availabilityBlocks AvailabilityBlock[]
   conflicts          Conflict[]
+  prices             RoomPrice[]
 
   @@index([sortOrder])
 }

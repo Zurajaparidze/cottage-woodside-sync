@@ -26,12 +26,13 @@ interface Listing {
   feed: { lastSuccessAt: string | null; lastError: string | null } | null;
   outbound: { generatedAt: string | null; rangeCount: number } | null;
 }
-type Tab = "property" | "rooms" | "channels" | "sync";
+type Tab = "property" | "rooms" | "channels" | "pricing" | "sync";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "property", label: "Property" },
   { key: "rooms", label: "Rooms" },
   { key: "channels", label: "Channels" },
+  { key: "pricing", label: "Pricing" },
   { key: "sync", label: "Sync" },
 ];
 
@@ -117,8 +118,173 @@ export function SettingsView() {
           <AddListing rooms={rooms} onChanged={load} />
         </div>
       ) : null}
+      {tab === "pricing" ? <PricingPanel /> : null}
       {tab === "sync" && config ? <SyncSection config={config} onChanged={load} /> : null}
     </div>
+  );
+}
+
+/* ---------------- pricing (Phase 2 — the only source of "current price") ---------------- */
+
+interface PriceRoom {
+  id: string;
+  name: string;
+  base: { id: string; amountMinor: number; note: string | null } | null;
+  overrides: { id: string; amountMinor: number; startDate: string; endDate: string; note: string | null }[];
+}
+
+function PricingPanel() {
+  const [currency, setCurrency] = useState("USD");
+  const [rooms, setRooms] = useState<PriceRoom[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  const load = useCallback(async () => {
+    const d = await apiFetch<{ currency: string; rooms: PriceRoom[] }>("/api/prices");
+    setCurrency(d.currency);
+    setRooms(d.rooms);
+    setLoaded(true);
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const toMinor = (major: string): number | null => {
+    const n = Number(major);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
+  };
+  const toMajor = (m: number) => (m / 100).toString();
+
+  return (
+    <div className="space-y-4">
+      <SectionHeading
+        title="Room prices"
+        hint={`Manual entry — the ONLY source of "current price" (${currency}). Never taken from iCal. A base price plus optional dated overrides; overrides win for their nights.`}
+      />
+      {!loaded ? <Surface className="p-5 text-sm text-ink-muted">Loading…</Surface> : null}
+      {rooms.map((room) => (
+        <PriceRoomCard key={room.id} room={room} currency={currency} toMinor={toMinor} toMajor={toMajor} onChanged={load} />
+      ))}
+    </div>
+  );
+}
+
+function PriceRoomCard({
+  room,
+  currency,
+  toMinor,
+  toMajor,
+  onChanged,
+}: {
+  room: PriceRoom;
+  currency: string;
+  toMinor: (v: string) => number | null;
+  toMajor: (m: number) => string;
+  onChanged: () => void;
+}) {
+  const [base, setBase] = useState(room.base ? toMajor(room.base.amountMinor) : "");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [ov, setOv] = useState({ amount: "", startDate: "", endDate: "" });
+
+  async function saveBase() {
+    const amountMinor = toMinor(base);
+    if (amountMinor == null) return setErr("Enter a valid amount");
+    setBusy("base");
+    setErr(null);
+    try {
+      await apiFetch("/api/prices", { method: "POST", body: JSON.stringify({ roomId: room.id, amountMinor }) });
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function addOverride() {
+    const amountMinor = toMinor(ov.amount);
+    if (amountMinor == null || !ov.startDate || !ov.endDate || ov.endDate <= ov.startDate) {
+      return setErr("Override needs an amount and a valid date range");
+    }
+    setBusy("ov");
+    setErr(null);
+    try {
+      await apiFetch("/api/prices", {
+        method: "POST",
+        body: JSON.stringify({ roomId: room.id, amountMinor, startDate: ov.startDate, endDate: ov.endDate }),
+      });
+      setOv({ amount: "", startDate: "", endDate: "" });
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function delOverride(id: string) {
+    await apiFetch(`/api/prices/${id}`, { method: "DELETE" }).catch(() => {});
+    onChanged();
+  }
+
+  return (
+    <Surface className="space-y-3 p-5">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="font-display text-[15px] font-medium text-ink">{room.name.split(" — ")[0]}</div>
+        <div className="flex items-end gap-2">
+          <div>
+            <Label>Base price / night ({currency})</Label>
+            <input
+              className={cn(field, "w-32")}
+              inputMode="decimal"
+              value={base}
+              onChange={(e) => setBase(e.target.value)}
+              placeholder="—"
+            />
+          </div>
+          <button className={btnGhost} disabled={busy === "base"} onClick={saveBase}>
+            Save base
+          </button>
+        </div>
+      </div>
+
+      {room.overrides.length > 0 ? (
+        <ul className="divide-y divide-border rounded-xl border border-border">
+          {room.overrides.map((o) => (
+            <li key={o.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+              <span className="tabular-nums text-ink">
+                {new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(o.amountMinor / 100)}
+                <span className="ml-2 text-ink-muted">
+                  {o.startDate} → {o.endDate}
+                </span>
+              </span>
+              <button className={btnDanger} onClick={() => delOverride(o.id)}>
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={2.5} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <div className="flex flex-wrap items-end gap-2">
+        <div>
+          <Label>Override amount</Label>
+          <input className={cn(field, "w-28")} inputMode="decimal" value={ov.amount} onChange={(e) => setOv({ ...ov, amount: e.target.value })} />
+        </div>
+        <div>
+          <Label>From</Label>
+          <input type="date" className={cn(field, "w-40")} value={ov.startDate} onChange={(e) => setOv({ ...ov, startDate: e.target.value })} />
+        </div>
+        <div>
+          <Label>To (exclusive)</Label>
+          <input type="date" className={cn(field, "w-40")} value={ov.endDate} onChange={(e) => setOv({ ...ov, endDate: e.target.value })} />
+        </div>
+        <button className={btnGhost} disabled={busy === "ov"} onClick={addOverride}>
+          <Plus className="h-3.5 w-3.5" strokeWidth={2.5} /> Add override
+        </button>
+      </div>
+      {err ? <p className="text-xs text-danger">{err}</p> : null}
+    </Surface>
   );
 }
 
