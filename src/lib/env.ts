@@ -28,6 +28,18 @@ const schema = z.object({
   CRON_SECRET: z.string().min(16, "CRON_SECRET must be at least 16 characters"),
   WORKER_TICK_SECONDS: z.coerce.number().int().positive().default(30),
 
+  // AI Daily Brief (Phase 2). Server-only — never sent to the client.
+  // OPTIONAL: with no key (or an empty one) the brief degrades gracefully to a
+  // deterministic fallback summary (DailyBrief.status = SKIPPED); nothing crashes.
+  ANTHROPIC_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
+  ANTHROPIC_MODEL: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : "claude-sonnet-5")),
+
   // Only consumed by `npm run db:seed`.
   ADMIN_EMAIL: z.string().email().optional(),
   ADMIN_PASSWORD_HASH: z.string().optional(),

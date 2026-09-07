@@ -1,0 +1,45 @@
+name: cron-recommendations
+
+# Regenerates revenue recommendations and the AI Daily Brief once daily, AFTER
+# the snapshot job (cron-snapshot.yml at 23:00 UTC) has had time to run.
+# Same pattern as the other crons: wakes the scale-to-zero Fly web machine,
+# the work runs server-side, the machine idles back to sleep.
+#
+# Reuses the same repo secrets:
+#   SYNC_URL     = https://cottage-woodside-sync.fly.dev   (no trailing slash)
+#   CRON_SECRET  = the same value set as a Fly secret
+#
+# Schedule: 23:30 UTC daily == 03:30 Asia/Tbilisi (30 min after the snapshot).
+# Idempotent: recommendations upsert by fingerprint; the brief upserts per
+# Asia/Tbilisi civil date. No ANTHROPIC_API_KEY -> the brief degrades to a
+# deterministic fallback (no failure).
+
+on:
+  schedule:
+    - cron: "30 23 * * *" # 03:30 Asia/Tbilisi, after cron-snapshot
+  workflow_dispatch: {}
+
+concurrency:
+  group: cron-recommendations
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Regenerate recommendations + daily brief
+        env:
+          SYNC_URL: ${{ secrets.SYNC_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -m 300 -o /tmp/body -w '%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${SYNC_URL}/api/cron/recommendations")
+          echo "HTTP ${code}"; cat /tmp/body || true; echo
+          case "${code}" in
+            200) echo "recommendations + brief regenerated"; exit 0 ;;
+            *)   echo "unexpected status ${code}"; exit 1 ;;
+          esac
