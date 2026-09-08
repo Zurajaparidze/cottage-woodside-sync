@@ -324,6 +324,84 @@ model RecommendationAction {
   @@index([createdAt])
 }
 
+// ─────────────────── market intelligence: comparable competitors (Phase 3) ───────────────────
+//
+// COMPLIANCE: every row here is entered BY HAND by the admin. There is no
+// scraper and no automated collector — not even a stub. A price "history" is a
+// pure byproduct of the admin logging a new observation now and then
+// (CompetitorPriceObservation is append-only). A future *compliant* provider
+// interface is sketched in src/domain/market/provider.ts but is never wired up.
+
+enum CompetitorTier {
+  PRIMARY
+  SECONDARY
+}
+
+enum PriceSegment {
+  BUDGET
+  MID
+  PREMIUM
+}
+
+/// One comparable property the admin chooses to track. Curated, not collected.
+model Competitor {
+  id           String  @id @default(cuid())
+  name         String
+  /// public listing URL, if the admin wants to keep the link handy
+  sourceUrl    String?
+  /// where the admin got this info — a manual note, e.g. "checked the Airbnb
+  /// listing on 2026-09-08". NOT an automated-retrieval record.
+  sourceNote   String?
+  /// free-text location description relative to Cottage Woodside
+  locationNote String?
+  /// admin's estimate of distance from Cottage Woodside, in km
+  distanceKm   Float?
+  /// free text ("cabin", "chalet", "apartment") — deliberately not an enum
+  propertyType String?
+  bedrooms     Int?
+  /// max guests
+  capacity     Int?
+  /// flexible tag list ("mountain_view", "hot_tub", "breakfast", "parking",
+  /// "ski_in_out", "hiking_trailhead", …) — a list, not a fixed enum
+  amenities    String[]
+  /// manually observed, optional (never scraped)
+  rating       Float?
+  reviewCount  Int?
+  /// the admin's own judgement of where this property sits
+  priceSegment PriceSegment?
+  tier         CompetitorTier @default(SECONDARY)
+  /// disable without deleting — a disabled competitor is never counted or scored-in
+  enabled      Boolean @default(true)
+  /// force inclusion in Market Pulse regardless of comparability score
+  pinned       Boolean @default(false)
+  /// admin nudge to the comparability score, -2..+2 (0 = neutral)
+  manualPriority Int   @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  priceObservations CompetitorPriceObservation[]
+
+  @@index([enabled])
+}
+
+/// One manually-logged observed price for a competitor. APPEND-ONLY: the admin
+/// logging a new price writes a new row; nothing is overwritten, so the set of
+/// rows is a lightweight, fully-compliant price history with no scheduled job.
+model CompetitorPriceObservation {
+  id           String     @id @default(cuid())
+  competitorId String
+  competitor   Competitor @relation(fields: [competitorId], references: [id], onDelete: Cascade)
+  amountMinor  Int
+  currency     String
+  /// the date the admin says they observed this price (their input, not "now")
+  observedOn   DateTime   @db.Date
+  note         String?
+  /// when the row was actually written
+  createdAt    DateTime   @default(now())
+
+  @@index([competitorId, observedOn])
+}
+
 enum DailyBriefStatus {
   OK // the AI produced schema-valid, evidence-traceable output
   FALLBACK // AI failed or its output failed validation — deterministic fallback shown

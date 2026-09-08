@@ -20,7 +20,13 @@ export default defineConfig({
       provider: "v8",
       include: ["src/domain/**/*.ts"],
       // test files, and declaration-only / barrel modules (no executable code)
-      exclude: ["src/domain/**/*.test.ts", "src/domain/**/types.ts", "src/domain/analytics/index.ts"],
+      exclude: [
+        "src/domain/**/*.test.ts",
+        "src/domain/**/types.ts",
+        "src/domain/analytics/index.ts",
+        "src/domain/market/index.ts",
+        "src/domain/market/provider.ts",
+      ],
       reporter: ["text", "html"],
       thresholds: {
         statements: 92,

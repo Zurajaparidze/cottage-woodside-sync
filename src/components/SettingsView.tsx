@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, Plus, RotateCw, Trash2 } from "lucide-react";
 import { apiFetch, timeAgo } from "@/components/ui";
 import { ChannelBadge, SectionHeading, StatusBadge, Surface, cn } from "@/components/ds";
 import { MAX_PRICE_MINOR, minorToMajorString, parsePriceToMinor } from "@/components/priceInput";
+import type { CompetitorView } from "@/domain/market";
 
 interface Room {
   id: string;
@@ -27,13 +28,14 @@ interface Listing {
   feed: { lastSuccessAt: string | null; lastError: string | null } | null;
   outbound: { generatedAt: string | null; rangeCount: number } | null;
 }
-type Tab = "property" | "rooms" | "channels" | "pricing" | "sync";
+type Tab = "property" | "rooms" | "channels" | "pricing" | "competitors" | "sync";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "property", label: "Property" },
   { key: "rooms", label: "Rooms" },
   { key: "channels", label: "Channels" },
   { key: "pricing", label: "Pricing" },
+  { key: "competitors", label: "Competitors" },
   { key: "sync", label: "Sync" },
 ];
 
@@ -120,6 +122,7 @@ export function SettingsView() {
         </div>
       ) : null}
       {tab === "pricing" ? <PricingPanel /> : null}
+      {tab === "competitors" ? <CompetitorsPanel /> : null}
       {tab === "sync" && config ? <SyncSection config={config} onChanged={load} /> : null}
     </div>
   );
@@ -301,6 +304,410 @@ function PlatformPriceBlock({
           {err}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/* ---------------- competitors (Phase 3 — manually curated market intelligence) ---------------- */
+
+const SEGMENTS = ["BUDGET", "MID", "PREMIUM"] as const;
+const BUCKET_TONE: Record<string, "healthy" | "highlight" | "neutral"> = {
+  STRONG: "healthy",
+  MODERATE: "highlight",
+  WEAK: "neutral",
+};
+const COMPONENT_LABEL: Record<string, string> = {
+  location: "Location",
+  propertyType: "Property type",
+  capacity: "Capacity & bedrooms",
+  amenityOverlap: "Amenity overlap",
+  ratingSignal: "Rating evidence",
+  segmentAlignment: "Price segment",
+  manualPriority: "Admin priority",
+};
+const todayIso = () => new Date().toISOString().slice(0, 10);
+
+function CompetitorsPanel() {
+  const [rows, setRows] = useState<CompetitorView[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const d = await apiFetch<{ competitors: CompetitorView[] }>("/api/competitors");
+    setRows(d.competitors);
+    setLoaded(true);
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function addCompetitor(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return setErr("Give the competitor a name.");
+    setBusy(true);
+    setErr(null);
+    try {
+      await apiFetch("/api/competitors", { method: "POST", body: JSON.stringify({ name: name.trim() }) });
+      setName("");
+      await load();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Could not add competitor.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <SectionHeading
+        title="Comparable properties"
+        hint="Manually curated. No data is collected from Airbnb or Booking.com — you enter every field, including any observed price, by hand. Each price you log is kept as a dated snapshot, building a compliant history over time."
+      />
+
+      <Surface className="p-4">
+        <form onSubmit={addCompetitor} aria-label="Add competitor" className="flex flex-wrap items-end gap-2">
+          <div className="flex-1 min-w-[220px]">
+            <Label htmlFor="new-competitor">Competitor name</Label>
+            <input
+              id="new-competitor"
+              className={field}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Pine Ridge Chalet"
+            />
+          </div>
+          <button type="submit" className={btnPrimary} disabled={busy}>
+            <Plus className="h-3.5 w-3.5" strokeWidth={2.5} /> Add
+          </button>
+        </form>
+        {err ? (
+          <p role="alert" className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs font-medium text-danger">
+            {err}
+          </p>
+        ) : null}
+      </Surface>
+
+      {!loaded ? <Surface className="p-5 text-sm text-ink-muted">Loading…</Surface> : null}
+      {loaded && rows.length === 0 ? (
+        <Surface className="p-5 text-sm text-ink-muted">
+          No competitors yet. Add a few comparable local properties to unlock the Market Pulse section on Overview.
+        </Surface>
+      ) : null}
+      {rows.map((c) => (
+        <CompetitorCard key={c.id} competitor={c} onChanged={load} />
+      ))}
+    </div>
+  );
+}
+
+function CompetitorCard({ competitor: c, onChanged }: { competitor: CompetitorView; onChanged: () => Promise<void> | void }) {
+  const [open, setOpen] = useState(false);
+  const [showLog, setShowLog] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  // editable fields (initialised from props; a full reload re-seeds on remount)
+  const [f, setF] = useState({
+    distanceKm: c.distanceKm?.toString() ?? "",
+    propertyType: c.propertyType ?? "",
+    bedrooms: c.bedrooms?.toString() ?? "",
+    capacity: c.capacity?.toString() ?? "",
+    amenities: c.amenities.join(", "),
+    rating: c.rating?.toString() ?? "",
+    reviewCount: c.reviewCount?.toString() ?? "",
+    priceSegment: c.priceSegment ?? "",
+    manualPriority: c.manualPriority,
+  });
+  const [log, setLog] = useState({ amount: "", currency: "GEL", observedOn: todayIso(), note: "" });
+
+  const numOrNull = (s: string) => (s.trim() === "" ? null : Number(s));
+
+  async function patch(body: Record<string, unknown>, key: string) {
+    setBusy(key);
+    setErr(null);
+    try {
+      await apiFetch(`/api/competitors/${c.id}`, { method: "PATCH", body: JSON.stringify(body) });
+      await onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Update failed.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveDetails() {
+    await patch(
+      {
+        distanceKm: numOrNull(f.distanceKm),
+        propertyType: f.propertyType.trim() || null,
+        bedrooms: numOrNull(f.bedrooms),
+        capacity: numOrNull(f.capacity),
+        amenities: f.amenities
+          .split(",")
+          .map((a) => a.trim().toLowerCase().replace(/\s+/g, "_"))
+          .filter(Boolean),
+        rating: numOrNull(f.rating),
+        reviewCount: numOrNull(f.reviewCount),
+        priceSegment: f.priceSegment || null,
+        manualPriority: f.manualPriority,
+      },
+      "details",
+    );
+  }
+
+  async function logObservation() {
+    const amountMinor = parsePriceToMinor(log.amount);
+    if (amountMinor == null) return setErr("Enter a valid observed price — e.g. 280 or 1,250.");
+    if (amountMinor > MAX_PRICE_MINOR) return setErr(`Price is too large (max ${MAX_PRICE_MAJOR.toLocaleString()}).`);
+    if (!log.observedOn) return setErr("Pick the date you observed this price.");
+    setBusy("log");
+    setErr(null);
+    try {
+      await apiFetch(`/api/competitors/${c.id}/observations`, {
+        method: "POST",
+        body: JSON.stringify({
+          amountMinor,
+          currency: log.currency.trim().toUpperCase() || "GEL",
+          observedOn: log.observedOn,
+          note: log.note.trim() || null,
+        }),
+      });
+      setLog({ amount: "", currency: log.currency, observedOn: todayIso(), note: "" });
+      setShowLog(false);
+      await onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not log the observed price.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function remove() {
+    if (!confirm(`Delete "${c.name}" and its logged price history? Use "Disable" to just stop tracking it.`)) return;
+    setBusy("delete");
+    await apiFetch(`/api/competitors/${c.id}`, { method: "DELETE" }).catch(() => {});
+    await onChanged();
+  }
+
+  const cmp = c.comparability;
+
+  return (
+    <Surface className={cn("space-y-3 p-5", !c.enabled && "opacity-60")}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span className="font-display text-[15px] font-medium text-ink">{c.name}</span>
+        <StatusBadge tone={BUCKET_TONE[cmp.bucket] ?? "neutral"} size="sm">
+          {cmp.bucket.toLowerCase()} · {cmp.score.toFixed(2)}
+        </StatusBadge>
+        <StatusBadge tone={cmp.included ? "healthy" : "neutral"} size="sm" dot>
+          {cmp.included ? "counted" : "not counted"}
+        </StatusBadge>
+        {c.pinned ? <StatusBadge tone="highlight" size="sm">pinned</StatusBadge> : null}
+        {!c.enabled ? <StatusBadge tone="warning" size="sm">disabled</StatusBadge> : null}
+        <span className="text-xs text-ink-subtle">
+          {c.observationCount} logged price{c.observationCount === 1 ? "" : "s"}
+          {c.latestObservation
+            ? ` · latest ${(c.latestObservation.amountMinor / 100).toLocaleString()} ${c.latestObservation.currency} on ${c.latestObservation.observedOn}`
+            : " · none yet"}
+        </span>
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
+        >
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} strokeWidth={2.5} />
+          Why this score
+        </button>
+      </div>
+
+      <p className="text-xs text-ink-muted">{cmp.includeReason}</p>
+
+      {open ? (
+        <div className="rounded-xl bg-surface-sunken/60 p-3">
+          <table className="w-full text-xs">
+            <thead className="text-ink-subtle">
+              <tr className="text-left">
+                <th className="pb-1 font-semibold">Component</th>
+                <th className="pb-1 font-semibold tabular-nums">Value</th>
+                <th className="pb-1 font-semibold tabular-nums">× Weight</th>
+                <th className="pb-1 font-semibold tabular-nums">= Contribution</th>
+                <th className="pb-1 font-semibold">Why</th>
+              </tr>
+            </thead>
+            <tbody className="text-ink-muted">
+              {Object.entries(cmp.components).map(([key, comp]) => (
+                <tr key={key} className="border-t border-border/60">
+                  <td className="py-1 pr-2 font-medium text-ink">{COMPONENT_LABEL[key] ?? key}</td>
+                  <td className="py-1 pr-2 tabular-nums">{comp.value.toFixed(2)}</td>
+                  <td className="py-1 pr-2 tabular-nums">{comp.weight.toFixed(2)}</td>
+                  <td className="py-1 pr-2 tabular-nums text-ink">{comp.contribution.toFixed(3)}</td>
+                  <td className="py-1 text-ink-subtle">{comp.note}</td>
+                </tr>
+              ))}
+              <tr className="border-t border-border">
+                <td className="py-1 pr-2 font-semibold text-ink" colSpan={3}>
+                  Comparability score
+                </td>
+                <td className="py-1 pr-2 font-semibold tabular-nums text-ink">{cmp.score.toFixed(2)}</td>
+                <td />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {/* toggles */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          className={btnGhost}
+          disabled={busy != null}
+          onClick={() => patch({ enabled: !c.enabled }, "enabled")}
+        >
+          {c.enabled ? "Disable" : "Enable"}
+        </button>
+        <button className={btnGhost} disabled={busy != null} onClick={() => patch({ pinned: !c.pinned }, "pinned")}>
+          {c.pinned ? "Unpin" : "Pin (force include)"}
+        </button>
+        <label className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+          Priority
+          <select
+            className={cn(field, "w-16 px-2 py-1")}
+            value={f.manualPriority}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setF({ ...f, manualPriority: v });
+              void patch({ manualPriority: v }, "priority");
+            }}
+          >
+            {[-2, -1, 0, 1, 2].map((n) => (
+              <option key={n} value={n}>
+                {n > 0 ? `+${n}` : n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className={btnGhost} disabled={busy != null} onClick={() => setShowLog((v) => !v)}>
+          <Plus className="h-3.5 w-3.5" strokeWidth={2.5} /> Log observed price
+        </button>
+        <button className={btnDanger} disabled={busy != null} onClick={remove}>
+          <Trash2 className="h-3.5 w-3.5" strokeWidth={2.5} />
+        </button>
+      </div>
+
+      {showLog ? (
+        <div className="flex flex-wrap items-end gap-2 rounded-xl border border-border p-3">
+          <div>
+            <Label>Observed price</Label>
+            <input
+              className={cn(field, "w-28")}
+              inputMode="decimal"
+              value={log.amount}
+              onChange={(e) => setLog({ ...log, amount: e.target.value })}
+              placeholder="280"
+            />
+          </div>
+          <div>
+            <Label>Currency</Label>
+            <input
+              className={cn(field, "w-20 uppercase")}
+              value={log.currency}
+              onChange={(e) => setLog({ ...log, currency: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>Observed on</Label>
+            <input
+              type="date"
+              className={cn(field, "w-40")}
+              max={todayIso()}
+              value={log.observedOn}
+              onChange={(e) => setLog({ ...log, observedOn: e.target.value })}
+            />
+          </div>
+          <div className="flex-1 min-w-[160px]">
+            <Label>Note (optional)</Label>
+            <input
+              className={field}
+              value={log.note}
+              onChange={(e) => setLog({ ...log, note: e.target.value })}
+              placeholder="weekend rate, 2-night min"
+            />
+          </div>
+          <button className={btnPrimary} disabled={busy === "log"} onClick={logObservation}>
+            Save snapshot
+          </button>
+        </div>
+      ) : null}
+
+      {/* editable profile */}
+      <details className="rounded-xl border border-border">
+        <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-ink-muted">Edit profile</summary>
+        <div className="space-y-2 px-3 pb-3">
+          <div className="grid gap-2 sm:grid-cols-3">
+            <FieldInput label="Distance (km)" value={f.distanceKm} onChange={(v) => setF({ ...f, distanceKm: v })} />
+            <FieldInput label="Property type" value={f.propertyType} onChange={(v) => setF({ ...f, propertyType: v })} />
+            <div>
+              <Label>Price segment</Label>
+              <select className={field} value={f.priceSegment} onChange={(e) => setF({ ...f, priceSegment: e.target.value })}>
+                <option value="">—</option>
+                {SEGMENTS.map((s) => (
+                  <option key={s} value={s}>
+                    {s.toLowerCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <FieldInput label="Bedrooms" value={f.bedrooms} onChange={(v) => setF({ ...f, bedrooms: v })} />
+            <FieldInput label="Capacity" value={f.capacity} onChange={(v) => setF({ ...f, capacity: v })} />
+            <FieldInput label="Rating (0–5)" value={f.rating} onChange={(v) => setF({ ...f, rating: v })} />
+            <FieldInput label="Review count" value={f.reviewCount} onChange={(v) => setF({ ...f, reviewCount: v })} />
+          </div>
+          <div>
+            <Label hint="comma-separated tags — mountain view, hot tub, breakfast, parking, ski in out, hiking trailhead …">
+              Amenities
+            </Label>
+            <input className={field} value={f.amenities} onChange={(e) => setF({ ...f, amenities: e.target.value })} />
+          </div>
+          <button className={btnGhost} disabled={busy === "details"} onClick={saveDetails}>
+            Save profile
+          </button>
+        </div>
+      </details>
+
+      {c.observations.length > 0 ? (
+        <details className="rounded-xl border border-border">
+          <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-ink-muted">
+            Price history ({c.observations.length} snapshot{c.observations.length === 1 ? "" : "s"}, append-only)
+          </summary>
+          <ul className="divide-y divide-border px-3 pb-2 text-xs">
+            {c.observations.map((o) => (
+              <li key={o.id} className="flex flex-wrap gap-x-3 py-1.5 text-ink-muted">
+                <span className="tabular-nums text-ink">
+                  {(o.amountMinor / 100).toLocaleString()} {o.currency}
+                </span>
+                <span className="tabular-nums">observed {o.observedOn}</span>
+                <span className="text-ink-subtle">logged {new Date(o.loggedAtIso).toLocaleDateString()}</span>
+                {o.note ? <span className="text-ink-subtle">· {o.note}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      {err ? (
+        <p role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs font-medium text-danger">
+          {err}
+        </p>
+      ) : null}
+    </Surface>
+  );
+}
+
+function FieldInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <div>
+      <Label>{label}</Label>
+      <input className={field} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }

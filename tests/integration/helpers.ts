@@ -74,6 +74,7 @@ export async function resetDb(prisma: PrismaClient): Promise<void> {
       "SyncEvent","SyncRun","SyncLock","Notification","Conflict","AvailabilityBlock",
       "AvailabilitySnapshot","SnapshotRun",
       "RecommendationAction","Recommendation","DailyBrief","RoomPrice",
+      "CompetitorPriceObservation","Competitor",
       "FeedFingerprint","Reservation","PooledAllocation","FeedState",
       "ListingRoom","ListingMapping","Room","PropertyConfig","AppUser"
     RESTART IDENTITY CASCADE
