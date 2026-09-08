@@ -22,23 +22,42 @@ const ctx: BriefContext = {
       id: "rec_1",
       kind: "DECREASE_PRICE",
       detector: "orphan_night",
+      platform: "AIRBNB",
+      currency: "USD",
       roomName: "Room 2",
       dateLabel: "14 Sep",
       stayDateStart: "2026-09-14",
       stayDateEnd: "2026-09-15",
-      currentPrice: "$90",
-      recommendedRange: "$72–$81",
+      currentPrice: "$90 on Airbnb",
+      recommendedRange: "$72–$81 on Airbnb",
       confidence: "HIGH",
       confidenceScore: 0.79,
       reasons: ["a 1-night gap"],
     },
+    {
+      id: "rec_2",
+      kind: "DECREASE_PRICE",
+      detector: "orphan_night",
+      platform: "BOOKING",
+      currency: "GEL",
+      roomName: "Room 2",
+      dateLabel: "14 Sep",
+      stayDateStart: "2026-09-14",
+      stayDateEnd: "2026-09-15",
+      currentPrice: "₾230 on Booking.com",
+      recommendedRange: "₾184–₾207 on Booking.com",
+      confidence: "HIGH",
+      confidenceScore: 0.78,
+      reasons: ["a 1-night gap"],
+    },
   ],
+  platformCurrencies: { airbnb: "USD", booking: "GEL" },
   deferred: [{ detector: "underpriced_vs_market", reason: "insufficient data" }],
 };
 
 const good: BriefOutput = {
   headline: "Outbound sync is paused — approved price changes are entered by hand in the Airbnb/Booking.com extranets.",
-  topActions: [{ text: "Reduce Room 2 for 14 Sep to $72–$81 (now $90).", recommendationId: "rec_1" }],
+  topActions: [{ text: "Reduce Room 2 for 14 Sep to $72–$81 on Airbnb (now $90 on Airbnb).", recommendationId: "rec_1" }],
   opportunitySummary: "One orphan night on Room 2. Next-30-day occupancy 32%. No market comparison yet.",
   freshnessNote: "9 days of snapshot history; occupancy from snapshot.",
 };
@@ -48,11 +67,31 @@ describe("validateBriefOutput", () => {
     expect(validateBriefOutput(good, ctx)).toEqual({ ok: true, violations: [] });
   });
 
-  it("rejects a hallucinated price", () => {
-    const bad = { ...good, opportunitySummary: "Set the rate to $250 for peak season." };
+  it("rejects a hallucinated Airbnb price", () => {
+    const bad = { ...good, opportunitySummary: "Set the Airbnb rate to $250 for peak season." };
     const r = validateBriefOutput(bad, ctx);
     expect(r.ok).toBe(false);
-    expect(r.violations.join(" ")).toMatch(/unverified amount: \$250/);
+    expect(r.violations.join(" ")).toMatch(/unverified Airbnb amount: \$250/);
+  });
+
+  it("rejects a bare price with no channel named", () => {
+    const bad = { ...good, opportunitySummary: "Drop the rate to $72 for that night." };
+    expect(validateBriefOutput(bad, ctx).violations.join(" ")).toMatch(/price with no channel named: \$72/);
+  });
+
+  it("rejects an Airbnb amount written with the Booking.com currency symbol (cross-currency conflation)", () => {
+    const bad = { ...good, topActions: [{ text: "Reduce Room 2 on Airbnb to ₾72 for 14 Sep.", recommendationId: "rec_1" }] };
+    expect(validateBriefOutput(bad, ctx).violations.join(" ")).toMatch(/wrong currency for the channel named/);
+  });
+
+  it("accepts a Booking.com price quoted in GEL that traces to a Booking.com recommendation", () => {
+    const ok = { ...good, topActions: [{ text: "Reduce Room 2 for 14 Sep to ₾184–₾207 on Booking.com.", recommendationId: "rec_2" }] };
+    expect(validateBriefOutput(ok, ctx)).toEqual({ ok: true, violations: [] });
+  });
+
+  it("rejects a Booking.com price the evidence does not carry", () => {
+    const bad = { ...good, topActions: [{ text: "Reduce Room 2 for 14 Sep to ₾900 on Booking.com.", recommendationId: "rec_2" }] };
+    expect(validateBriefOutput(bad, ctx).violations.join(" ")).toMatch(/unverified Booking\.com amount: ₾900/);
   });
 
   it("rejects a fabricated percentage", () => {

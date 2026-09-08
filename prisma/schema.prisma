@@ -189,15 +189,24 @@ model AvailabilitySnapshot {
 
 // ─────────────────────── revenue: manual prices + recommendations (Phase 2) ───────────────────────
 
-/// Manual admin-entered price for a room. The ONLY source of "current price" —
-/// never inferred from iCal. A row with null start/end is the room's BASE price;
-/// a row with a [startDate, endDate) range is an override for those nights.
-/// Overlapping overrides resolve to the most-recently-updated one.
+/// Manual admin-entered price for a room ON ONE PLATFORM. The ONLY source of
+/// "current price" — never inferred from iCal. The owner sets a genuinely
+/// different number on Airbnb (typically USD) than on Booking.com (typically
+/// GEL); these are separate prices, NOT one price shown in two currencies, and
+/// the system never converts, averages or combines across currencies.
+/// A row with null start/end is that (room, platform) BASE price; a row with a
+/// [startDate, endDate) range is an override for those nights. Overlapping
+/// overrides for the same (room, platform) resolve to the most-recently-updated.
 model RoomPrice {
   id          String    @id @default(cuid())
   roomId      String
   room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  /// price in the property currency's minor units (e.g. cents)
+  /// which channel this price applies to — Airbnb and Booking.com are priced independently
+  platform    Platform  @default(AIRBNB)
+  /// ISO 4217 code this amount is in (e.g. USD for Airbnb, GEL for Booking.com).
+  /// Stored per row so a listing's platform/currency pairing can differ later.
+  currency    String    @default("USD")
+  /// price in `currency`'s minor units (e.g. cents / tetri)
   amountMinor Int
   startDate   DateTime? @db.Date // null => base price
   endDate     DateTime? @db.Date // null => base price; exclusive
@@ -206,6 +215,7 @@ model RoomPrice {
   updatedAt   DateTime  @updatedAt
 
   @@index([roomId])
+  @@index([roomId, platform])
   @@index([roomId, startDate, endDate])
 }
 
@@ -241,16 +251,25 @@ enum RecommendationActionKind {
   SUPERSEDED
 }
 
-/// One deterministic revenue recommendation for a room/date span. Every price,
-/// date and number is traceable to `signals` (checked by validateRecommendationDraft
-/// before persistence). Idempotent across daily regens via `fingerprint`.
+/// One deterministic revenue recommendation for a room/date span ON ONE PLATFORM.
+/// Airbnb and Booking.com are scored separately (their prices are different
+/// numbers in different currencies) so a room/date can carry up to one
+/// recommendation per platform. Every price, date and number is traceable to
+/// `signals` (checked by validateRecommendationDraft before persistence).
+/// Idempotent across daily regens via `fingerprint`.
 model Recommendation {
   id          String               @id @default(cuid())
-  /// sha256(detector | roomId | stayDateStart | stayDateEnd) — stable across regens
+  /// sha256(detector | platform | roomId | stayDateStart | stayDateEnd) — stable across regens
   fingerprint String               @unique
   detector    String // weak_demand | orphan_night | last_minute | strong_own_pace | price_inconsistency
   kind        RecommendationKind
   status      RecommendationStatus @default(PENDING)
+
+  /// which channel the price move is for. null => not platform-specific (e.g.
+  /// "no price is set on either Airbnb or Booking.com" — a prompt to set one).
+  platform Platform?
+  /// currency of currentAmountMinor / recommended*Minor; null when no price is set.
+  currency String?
 
   /// null => property-wide; roomId is stored plain (no FK) + roomName snapshotted
   roomId        String?
@@ -258,7 +277,7 @@ model Recommendation {
   stayDateStart DateTime @db.Date
   stayDateEnd   DateTime @db.Date // exclusive
 
-  currentAmountMinor        Int? // null => "not set"
+  currentAmountMinor        Int? // null => "not set" (on this platform)
   recommendedMinMinor       Int? // null => "Estimate unavailable"
   recommendedMaxMinor       Int?
   estimateUnavailableReason String?
@@ -354,8 +373,14 @@ model PropertyConfig {
   id                            String   @id @default(cuid())
   name                          String
   timezone                      String   @default("Asia/Tbilisi")
-  /// ISO 4217 code for manual room prices and revenue figures (display + parsing only)
+  /// ISO 4217 code for generic revenue figures / legacy display (per-platform
+  /// prices carry their own currency; see airbnbCurrency / bookingCurrency).
   currency                      String   @default("USD")
+  /// default currency for a new Airbnb manual price (the pairing is configurable,
+  /// not hard-wired — each RoomPrice still stores its own currency).
+  airbnbCurrency                String   @default("USD")
+  /// default currency for a new Booking.com manual price.
+  bookingCurrency               String   @default("GEL")
   pollIntervalSeconds           Int      @default(180)
   minStayDefault                Int?
   bufferDaysBefore              Int      @default(0)

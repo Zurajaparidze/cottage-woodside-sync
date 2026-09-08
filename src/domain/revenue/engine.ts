@@ -12,7 +12,7 @@ import { detectOpportunities } from "./detectors";
 import { buildDraft } from "./recommend";
 import { resolveRoomPrice, loadPriceRows } from "./price";
 import { validateRecommendationDraft } from "./validate";
-import type { RecommendationDraft, RevenueContext, RevenueEngineResult, SnapshotState } from "./types";
+import type { Platform, RecommendationDraft, RevenueContext, RevenueEngineResult, SnapshotState } from "./types";
 
 function draftComputedData(
   d: RecommendationDraft,
@@ -21,6 +21,8 @@ function draftComputedData(
   return {
     detector: d.detector,
     kind: d.kind,
+    platform: d.platform,
+    currency: d.currency,
     roomId: d.roomId,
     roomName: d.roomName,
     stayDateStart: toDbDate(d.stayDateStart),
@@ -57,6 +59,10 @@ export async function runRevenueEngine(
   const cfg = await prisma.propertyConfig.findFirst();
   const timezone = cfg?.timezone ?? "Asia/Tbilisi";
   const currency = cfg?.currency ?? "USD";
+  const platformCurrency = {
+    AIRBNB: cfg?.airbnbCurrency ?? "USD",
+    BOOKING: cfg?.bookingCurrency ?? "GEL",
+  } as const;
   const today = DateTime.fromJSDate(now, { zone: "utc" }).setZone(timezone).toISODate() ?? isoFromDb(now);
   const windowEnd = shiftIso(today, REVENUE_WINDOW_DAYS);
   const stayDates = eachDayIso(today, windowEnd);
@@ -99,6 +105,7 @@ export async function runRevenueEngine(
     today,
     timezone,
     currency,
+    platformCurrency,
     outboundSyncPaused: !(cfg?.outboundSyncEnabled ?? false),
     occupancyPct: { d30: win(30)?.all.occupancyPct ?? 0, d60: win(60)?.all.occupancyPct ?? 0, d90: win(90)?.all.occupancyPct ?? 0 },
     occupancySource: occupancy.source,
@@ -115,8 +122,14 @@ export async function runRevenueEngine(
   const features = buildFeatures({ today, rooms, stayDates, stateByRoomDate, priceRows });
   const { opportunities, limited } = detectOpportunities(features, ctx);
 
-  const priceFor = (roomId: string, dateIso: string): number | null =>
-    resolveRoomPrice(priceRows, roomId, dateIso)?.amountMinor ?? null;
+  const priceFor = (
+    roomId: string,
+    platform: Platform,
+    dateIso: string,
+  ): { amountMinor: number; currency: string } | null => {
+    const r = resolveRoomPrice(priceRows, roomId, platform, dateIso);
+    return r ? { amountMinor: r.amountMinor, currency: r.currency } : null;
+  };
 
   const drafts = opportunities.map((o) => buildDraft(o, ctx, priceFor, now));
 

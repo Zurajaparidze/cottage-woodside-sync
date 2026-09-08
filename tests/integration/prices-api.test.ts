@@ -16,7 +16,12 @@ const post = (body: unknown) =>
     body: JSON.stringify(body),
   });
 
-describe.skipIf(!hasTestDb)("manual price entry API (integration)", () => {
+type PriceRoom = {
+  id: string;
+  platforms: Record<"AIRBNB" | "BOOKING", { currency: string; base: { amountMinor: number } | null; overrides: { amountMinor: number; startDate: string; endDate: string }[] }>;
+};
+
+describe.skipIf(!hasTestDb)("manual per-platform price entry API (integration)", () => {
   let prisma: PrismaClient;
   let room1: string;
   beforeEach(async () => {
@@ -29,35 +34,72 @@ describe.skipIf(!hasTestDb)("manual price entry API (integration)", () => {
     await prisma?.$disconnect();
   });
 
-  it("POST creates a base price, and a second base POST updates rather than stacks", async () => {
+  const getRoom = async (): Promise<PriceRoom> => {
+    const { GET } = await import("@/app/api/prices/route");
+    const list = await (await GET()).json();
+    return list.rooms.find((r: { id: string }) => r.id === room1);
+  };
+
+  it("POST creates an Airbnb base price, and a second Airbnb base POST updates rather than stacks", async () => {
     const { POST, GET } = await import("@/app/api/prices/route");
 
-    const a = await POST(post({ roomId: room1, amountMinor: 9000 }));
+    const a = await POST(post({ roomId: room1, platform: "AIRBNB", amountMinor: 9000 }));
     expect(a.status).toBe(201);
-    const b = await POST(post({ roomId: room1, amountMinor: 9500 }));
+    const b = await POST(post({ roomId: room1, platform: "AIRBNB", amountMinor: 9500 }));
     expect(b.status).toBe(200); // updated existing base
 
-    expect(await prisma.roomPrice.count({ where: { roomId: room1, startDate: null } })).toBe(1);
+    expect(await prisma.roomPrice.count({ where: { roomId: room1, platform: "AIRBNB", startDate: null } })).toBe(1);
     const list = await (await GET()).json();
+    expect(list.airbnbCurrency).toBe("USD");
+    expect(list.bookingCurrency).toBe("GEL");
     const r1 = list.rooms.find((r: { id: string }) => r.id === room1);
-    expect(r1.base.amountMinor).toBe(9500);
-    expect(list.currency).toBe("USD");
+    expect(r1.platforms.AIRBNB.base.amountMinor).toBe(9500);
+    expect(r1.platforms.AIRBNB.currency).toBe("USD");
+    expect(r1.platforms.BOOKING.base).toBeNull(); // untouched
   });
 
-  it("POST creates a dated override; GET returns it separately from the base", async () => {
-    const { POST, GET } = await import("@/app/api/prices/route");
-    await POST(post({ roomId: room1, amountMinor: 9000 }));
-    const ov = await POST(post({ roomId: room1, amountMinor: 14000, startDate: plusDays(20), endDate: plusDays(24) }));
+  it("Airbnb (USD) and Booking.com (GEL) bases are stored independently, each in its own currency", async () => {
+    const { POST } = await import("@/app/api/prices/route");
+    await POST(post({ roomId: room1, platform: "AIRBNB", amountMinor: 9000 }));
+    await POST(post({ roomId: room1, platform: "BOOKING", amountMinor: 24000 })); // a different number, GEL
+
+    const rows = await prisma.roomPrice.findMany({ where: { roomId: room1, startDate: null } });
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.platform === "AIRBNB")).toMatchObject({ amountMinor: 9000, currency: "USD" });
+    expect(rows.find((r) => r.platform === "BOOKING")).toMatchObject({ amountMinor: 24000, currency: "GEL" });
+
+    const r1 = await getRoom();
+    expect(r1.platforms.AIRBNB.base?.amountMinor).toBe(9000);
+    expect(r1.platforms.AIRBNB.currency).toBe("USD");
+    expect(r1.platforms.BOOKING.base?.amountMinor).toBe(24000);
+    expect(r1.platforms.BOOKING.currency).toBe("GEL");
+  });
+
+  it("either channel can be left unset — that stays 'not set' for that channel, never shared from the other", async () => {
+    const { POST } = await import("@/app/api/prices/route");
+    await POST(post({ roomId: room1, platform: "BOOKING", amountMinor: 24000 }));
+
+    const r1 = await getRoom();
+    expect(r1.platforms.BOOKING.base?.amountMinor).toBe(24000);
+    expect(r1.platforms.AIRBNB.base).toBeNull();
+  });
+
+  it("POST creates a per-channel dated override; GET returns it under that channel, separate from its base", async () => {
+    const { POST } = await import("@/app/api/prices/route");
+    await POST(post({ roomId: room1, platform: "BOOKING", amountMinor: 24000 }));
+    const ov = await POST(post({ roomId: room1, platform: "BOOKING", amountMinor: 33000, startDate: plusDays(20), endDate: plusDays(24) }));
     expect(ov.status).toBe(201);
 
-    const r1 = (await (await GET()).json()).rooms.find((r: { id: string }) => r.id === room1);
-    expect(r1.overrides).toHaveLength(1);
-    expect(r1.overrides[0]).toMatchObject({ amountMinor: 14000, startDate: plusDays(20), endDate: plusDays(24) });
+    const r1 = await getRoom();
+    expect(r1.platforms.BOOKING.overrides).toHaveLength(1);
+    expect(r1.platforms.BOOKING.overrides[0]).toMatchObject({ amountMinor: 33000, startDate: plusDays(20), endDate: plusDays(24) });
+    expect(r1.platforms.AIRBNB.overrides).toHaveLength(0);
   });
 
-  it("rejects an override whose end is not after its start", async () => {
+  it("rejects a body with no platform, and an override whose end is not after its start", async () => {
     const { POST } = await import("@/app/api/prices/route");
-    const res = await POST(post({ roomId: room1, amountMinor: 10000, startDate: plusDays(20), endDate: plusDays(20) }));
+    expect((await POST(post({ roomId: room1, amountMinor: 9000 }))).status).toBe(400);
+    const res = await POST(post({ roomId: room1, platform: "AIRBNB", amountMinor: 10000, startDate: plusDays(20), endDate: plusDays(20) }));
     expect(res.status).toBe(400);
   });
 
@@ -65,7 +107,7 @@ describe.skipIf(!hasTestDb)("manual price entry API (integration)", () => {
     const { POST } = await import("@/app/api/prices/route");
     const { PATCH, DELETE } = await import("@/app/api/prices/[id]/route");
     const created = await (
-      await POST(post({ roomId: room1, amountMinor: 12000, startDate: plusDays(10), endDate: plusDays(12) }))
+      await POST(post({ roomId: room1, platform: "AIRBNB", amountMinor: 12000, startDate: plusDays(10), endDate: plusDays(12) }))
     ).json();
     const id: string = created.price.id;
 

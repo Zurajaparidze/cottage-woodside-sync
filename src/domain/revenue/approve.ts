@@ -1,8 +1,10 @@
-import type { PrismaClient, Recommendation, RecommendationActionKind } from "@prisma/client";
+import type { Platform, PrismaClient, Recommendation, RecommendationActionKind } from "@prisma/client";
 import { DateTime } from "luxon";
 import { isoFromDb } from "@/lib/dates";
 import { RECOMMENDATION_TTL_HOURS } from "./config";
 import { formatMoney } from "./money";
+
+const platformLabel = (p: Platform): string => (p === "AIRBNB" ? "Airbnb" : "Booking.com");
 
 export type RecommendationAction = "approve" | "dismiss" | "mark_applied" | "reopen";
 
@@ -16,18 +18,30 @@ const dateLabel = (startIso: string, endIso: string): string => {
   return s.hasSame(eLast, "day") ? s.toFormat("d LLL yyyy") : `${s.toFormat("d LLL")} – ${eLast.toFormat("d LLL yyyy")}`;
 };
 
-/** Human-readable, copyable instruction shown after approval. Never claims the platform was changed. */
-export function copyInstruction(rec: Recommendation, currency: string): string {
+/**
+ * Human-readable, copyable instruction shown after approval. Scoped to ONE
+ * platform (the recommendation's) and its own currency — an Airbnb (USD)
+ * instruction and a Booking.com (GEL) instruction are separate. Never claims the
+ * platform was changed.
+ */
+export function copyInstruction(rec: Recommendation): string {
   const label = dateLabel(isoFromDb(rec.stayDateStart), isoFromDb(rec.stayDateEnd));
   const room = rec.roomName ?? "the property";
+  const where = rec.platform ? platformLabel(rec.platform) : null;
+
   if (rec.kind === "INVESTIGATE") {
-    return `Review ${room} pricing for ${label}. ${rec.reasons[0] ?? ""}`.trim();
+    return `Review ${room}${where ? ` ${where}` : ""} pricing for ${label}. ${rec.reasons[0] ?? ""}`.trim();
   }
+
   const range =
-    rec.recommendedMinMinor != null && rec.recommendedMaxMinor != null
-      ? `${formatMoney(rec.recommendedMinMinor, currency)}–${formatMoney(rec.recommendedMaxMinor, currency)}`
+    rec.recommendedMinMinor != null && rec.recommendedMaxMinor != null && rec.currency != null
+      ? `${formatMoney(rec.recommendedMinMinor, rec.currency)}–${formatMoney(rec.recommendedMaxMinor, rec.currency)}`
       : "the reviewed range";
-  return `Set ${room} price for ${label} to ${range} on Airbnb and Booking.com. Enter it manually in each extranet — nothing is pushed automatically.`;
+
+  if (where) {
+    return `Set ${room} price for ${label} to ${range} on ${where}. Enter it manually in the ${where} extranet — nothing is pushed automatically.`;
+  }
+  return `Set ${room} price for ${label}. No price is on record for Airbnb or Booking.com — enter one manually in each extranet — nothing is pushed automatically.`;
 }
 
 const NEXT: Record<RecommendationAction, { from: Recommendation["status"][]; to: Recommendation["status"]; kind: RecommendationActionKind }> = {
@@ -58,9 +72,6 @@ export async function transitionRecommendation(
     );
   }
 
-  const cfg = await prisma.propertyConfig.findFirst({ select: { currency: true } });
-  const currency = cfg?.currency ?? "USD";
-
   const [updated] = await prisma.$transaction([
     prisma.recommendation.update({
       where: { id },
@@ -82,5 +93,5 @@ export async function transitionRecommendation(
     }),
   ]);
 
-  return { recommendation: updated, instruction: action === "approve" ? copyInstruction(updated, currency) : null };
+  return { recommendation: updated, instruction: action === "approve" ? copyInstruction(updated) : null };
 }

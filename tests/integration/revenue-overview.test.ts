@@ -30,6 +30,8 @@ describe.skipIf(!hasTestDb)("buildRevenueOverview read-model (integration)", () 
     await seedTopology(prisma);
     const ov = await buildRevenueOverview(prisma, { now: now() });
     expect(ov.currency).toBe("USD");
+    expect(ov.airbnbCurrency).toBe("USD");
+    expect(ov.bookingCurrency).toBe("GEL");
     expect(ov.outboundSyncPaused).toBe(false); // seedTopology enables outbound
     expect(ov.heatmap.length).toBe(60);
     expect(ov.recommendations).toEqual([]);
@@ -39,9 +41,11 @@ describe.skipIf(!hasTestDb)("buildRevenueOverview read-model (integration)", () 
     expect(ov.deferred.map((d) => d.detector).sort()).toEqual(["high_market_demand", "underpriced_vs_market"]);
   });
 
-  it("colours days from open recommendations and lists them with formatted labels", async () => {
+  it("colours days from open recommendations and lists them with per-channel labels", async () => {
     const { listingIds, roomIds } = await seedTopology(prisma);
-    for (const id of Object.values(roomIds)) await prisma.roomPrice.create({ data: { roomId: id, amountMinor: 9000 } });
+    for (const id of Object.values(roomIds)) {
+      await prisma.roomPrice.create({ data: { roomId: id, platform: "AIRBNB", currency: "USD", amountMinor: 9000 } });
+    }
     // orphan night on room 2 around day 12
     const d = await ingest(listingIds["abnb-2"]!, cal(ve("g1@a", plusDays(10), plusDays(12)), ve("g2@a", plusDays(13), plusDays(15))));
     await finalizeCanonical(prisma, d);
@@ -52,9 +56,11 @@ describe.skipIf(!hasTestDb)("buildRevenueOverview read-model (integration)", () 
     expect(ov.openCount).toBeGreaterThan(0);
 
     const first = ov.recommendations[0]!;
-    expect(first.currentLabel).toBe("$90");
-    expect(first.recommendedLabel).toMatch(/^\$\d+–\$\d+$/);
-    expect(first.impactLabel === null || /^up to \$\d/.test(first.impactLabel)).toBe(true);
+    expect(first.platform).toBe("AIRBNB");
+    expect(first.currency).toBe("USD");
+    expect(first.currentLabel).toBe("$90 on Airbnb");
+    expect(first.recommendedLabel).toMatch(/^\$\d+–\$\d+ on Airbnb$/);
+    expect(first.impactLabel === null || /^up to \$\d.* on Airbnb$/.test(first.impactLabel)).toBe(true);
     expect(first.impactDisclaimer.length).toBeGreaterThan(0);
 
     // the orphan night's cell is a "reduce"; a priced-but-unflagged available day is "hold"
@@ -62,10 +68,13 @@ describe.skipIf(!hasTestDb)("buildRevenueOverview read-model (integration)", () 
     expect(orphanDay?.cell).toBe("reduce");
     const laterDay = ov.heatmap.find((h) => h.date === plusDays(55));
     expect(laterDay?.cell).toBe("hold"); // priced + available, no rec
-    // per-room detail carries price + rec pointer
+    // per-room detail carries the per-channel price chip + rec pointer
     const room2Cell = orphanDay!.rooms.find((r) => r.roomId === roomIds["room-2"]);
-    expect(room2Cell?.priceMinor).toBe(9000);
-    expect(room2Cell?.recommendation?.kind).toBe("DECREASE_PRICE");
+    expect(room2Cell?.platformPrices.find((p) => p.platform === "AIRBNB")?.amountMinor).toBe(9000);
+    expect(room2Cell?.platformPrices.find((p) => p.platform === "AIRBNB")?.label).toBe("$90");
+    expect(room2Cell?.platformPrices.find((p) => p.platform === "BOOKING")).toBeUndefined(); // no Booking price set
+    expect(room2Cell?.recommendations[0]?.kind).toBe("DECREASE_PRICE");
+    expect(room2Cell?.recommendations[0]?.platform).toBe("AIRBNB");
   });
 
   it("only PENDING, non-expired recommendations appear in the open list", async () => {

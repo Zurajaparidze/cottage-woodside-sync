@@ -14,6 +14,7 @@ const KIND: Record<string, { tone: Tone; label: string; icon: typeof ArrowUpRigh
   HOLD: { tone: "neutral", label: "Hold", icon: Search },
 };
 const CONF: Record<string, Tone> = { HIGH: "healthy", MEDIUM: "highlight", LOW: "neutral" };
+const PLATFORM_LABEL: Record<string, string> = { AIRBNB: "Airbnb", BOOKING: "Booking.com" };
 
 const fmtRange = (a: string, b: string) => {
   const s = new Date(`${a}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -70,6 +71,9 @@ function RecRow({ rec, selected, onToggle }: {
           {k.label}
         </StatusBadge>
         <span className="font-medium text-ink">{rec.roomName ?? "Property-wide"}</span>
+        <StatusBadge tone="neutral" size="sm">
+          {rec.platform ? PLATFORM_LABEL[rec.platform] : "no price set"}
+        </StatusBadge>
         <span className="text-sm text-ink-muted tabular-nums">{fmtRange(rec.stayDateStart, rec.stayDateEnd)}</span>
         <span className="text-sm text-ink-subtle tabular-nums">
           {rec.currentLabel} → <span className="font-medium text-ink">{rec.recommendedLabel}</span>

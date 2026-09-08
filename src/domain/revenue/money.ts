@@ -2,6 +2,9 @@
 
 const SYMBOL: Record<string, string> = { USD: "$", EUR: "€", GBP: "£", GEL: "₾" };
 
+/** The symbol for a currency code, or "" if unknown (formatMoney then suffixes the code). */
+export const currencySymbol = (currency: string): string => SYMBOL[currency] ?? "";
+
 export function formatMoney(amountMinor: number, currency: string): string {
   const major = amountMinor / 100;
   const sym = SYMBOL[currency] ?? "";

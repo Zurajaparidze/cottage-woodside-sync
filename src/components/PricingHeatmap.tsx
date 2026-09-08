@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { SectionHeading, StatusBadge, Surface, cn } from "@/components/ds";
 import { apiFetch } from "@/components/ui";
-import type { HeatCell, HeatmapDay, RevenueOverview } from "@/domain/revenue";
+import type { HeatCell, HeatmapDay, HeatmapPlatformRec, RevenueOverview } from "@/domain/revenue";
+
+const PLATFORM_LABEL: Record<string, string> = { AIRBNB: "Airbnb", BOOKING: "Booking.com" };
 
 const CELL: Record<HeatCell, { cls: string; label: string }> = {
   raise: { cls: "bg-sage/25 border-sage/50 text-pine", label: "Raise" },
@@ -15,11 +17,53 @@ const CELL: Record<HeatCell, { cls: string; label: string }> = {
   insufficient: { cls: "border-dashed border-border bg-surface-sunken/40 text-ink-subtle", label: "Insufficient data" },
 };
 
-const money = (m: number | null, currency: string) =>
-  m == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(m / 100);
-
 const weekdayLabel = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+
+function RecLine({
+  rec,
+  busy,
+  onAct,
+}: {
+  rec: HeatmapPlatformRec;
+  busy: string | null;
+  onAct: (id: string, action: "approve" | "dismiss") => void;
+}) {
+  return (
+    <li className="rounded-lg border border-border bg-surface-sunken/40 p-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        {rec.platform ? (
+          <span className="rounded bg-card px-1.5 py-0.5 font-semibold text-ink-subtle">{PLATFORM_LABEL[rec.platform]}</span>
+        ) : (
+          <span className="rounded bg-card px-1.5 py-0.5 font-semibold text-ink-subtle">no price set</span>
+        )}
+        <span className="tabular-nums text-ink">→ {rec.recommendedLabel}</span>
+        <span className="text-ink-subtle">({rec.confidence.toLowerCase()})</span>
+      </div>
+      <ul className="mt-1 space-y-0.5 text-xs text-ink-muted">
+        {rec.reasons.slice(0, 2).map((r, i) => (
+          <li key={i}>• {r}</li>
+        ))}
+      </ul>
+      <div className="mt-1.5 flex gap-2">
+        <button
+          onClick={() => onAct(rec.id, "approve")}
+          disabled={busy != null}
+          className="rounded-lg bg-pine px-2.5 py-1 text-[11px] font-semibold text-cream hover:bg-pine-hover disabled:opacity-50"
+        >
+          Approve
+        </button>
+        <button
+          onClick={() => onAct(rec.id, "dismiss")}
+          disabled={busy != null}
+          className="rounded-lg border border-border px-2.5 py-1 text-[11px] font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
+        >
+          Dismiss
+        </button>
+      </div>
+    </li>
+  );
+}
 
 /**
  * Overview pricing heatmap — a calendar of the next ~60 nights coloured by the
@@ -70,7 +114,7 @@ export function PricingHeatmap({ data }: { data: RevenueOverview }) {
     <section className="mt-10 border-t border-border pt-8">
       <SectionHeading
         title="Pricing heatmap"
-        hint={`Next ${data.heatmap.length} nights · ${data.currency} · coloured by open recommendation`}
+        hint={`Next ${data.heatmap.length} nights · Airbnb ${data.airbnbCurrency} / Booking.com ${data.bookingCurrency} priced separately · coloured by open recommendation`}
       />
 
       <div className="mb-3 flex flex-wrap gap-3 text-xs text-ink-muted">
@@ -138,47 +182,31 @@ export function PricingHeatmap({ data }: { data: RevenueOverview }) {
           <ul className="divide-y divide-border">
             {selected.rooms.map((room) => (
               <li key={room.roomId} className="px-5 py-3">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
                   <span className="font-medium text-ink">{room.roomName}</span>
                   <StatusBadge tone={room.state === "OCCUPIED" ? "neutral" : room.state === "BLOCKED" ? "warning" : "healthy"} size="sm">
                     {room.state.toLowerCase()}
                   </StatusBadge>
-                  <span className="text-ink-muted tabular-nums">
-                    price {room.priceMinor != null ? money(room.priceMinor, data.currency) : <span className="text-ink-subtle">not set</span>}
-                  </span>
-                  {room.recommendation ? (
-                    <span className="tabular-nums text-ink">
-                      → {room.recommendation.recommendedMinMinor != null
-                        ? `${money(room.recommendation.recommendedMinMinor, data.currency)}–${money(room.recommendation.recommendedMaxMinor, data.currency)}`
-                        : "review"}{" "}
-                      <span className="text-ink-subtle">({room.recommendation.confidence.toLowerCase()})</span>
-                    </span>
-                  ) : null}
+                  {/* one price chip per channel — Airbnb (USD) and Booking.com (GEL) are separate numbers */}
+                  {(["AIRBNB", "BOOKING"] as const).map((p) => {
+                    const chip = room.platformPrices.find((pp) => pp.platform === p);
+                    return (
+                      <span
+                        key={p}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-sunken/60 px-1.5 py-0.5 text-xs tabular-nums text-ink-muted"
+                      >
+                        <span className="text-ink-subtle">{PLATFORM_LABEL[p]}</span>
+                        {chip ? <span className="text-ink">{chip.label}</span> : <span className="text-ink-subtle">not set</span>}
+                      </span>
+                    );
+                  })}
                 </div>
-                {room.recommendation ? (
-                  <>
-                    <ul className="mt-1.5 space-y-0.5 text-xs text-ink-muted">
-                      {room.recommendation.reasons.slice(0, 2).map((r, i) => (
-                        <li key={i}>• {r}</li>
-                      ))}
-                    </ul>
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        onClick={() => act(room.recommendation!.id, "approve")}
-                        disabled={busy != null}
-                        className="rounded-lg bg-pine px-2.5 py-1 text-[11px] font-semibold text-cream hover:bg-pine-hover disabled:opacity-50"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        onClick={() => act(room.recommendation!.id, "dismiss")}
-                        disabled={busy != null}
-                        className="rounded-lg border border-border px-2.5 py-1 text-[11px] font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  </>
+                {room.recommendations.length > 0 ? (
+                  <ul className="mt-2 space-y-2">
+                    {room.recommendations.map((rec) => (
+                      <RecLine key={rec.id} rec={rec} busy={busy} onAct={act} />
+                    ))}
+                  </ul>
                 ) : null}
               </li>
             ))}

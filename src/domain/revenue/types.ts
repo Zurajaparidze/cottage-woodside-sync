@@ -1,3 +1,7 @@
+import type { Platform } from "@prisma/client";
+
+export type { Platform };
+
 export type SnapshotState = "OCCUPIED" | "AVAILABLE" | "BLOCKED";
 export type OpportunityDetector =
   | "weak_demand"
@@ -8,6 +12,13 @@ export type OpportunityDetector =
 export type RecommendationKind = "INCREASE_PRICE" | "DECREASE_PRICE" | "HOLD" | "INVESTIGATE";
 export type Confidence = "HIGH" | "MEDIUM" | "LOW";
 
+/** One platform's resolved manual price on a (room, night). */
+export interface FeaturePrice {
+  amountMinor: number;
+  currency: string;
+  source: "override" | "base";
+}
+
 /** One (room, night) feature record over the revenue window. */
 export interface StayFeature {
   roomId: string;
@@ -17,8 +28,8 @@ export interface StayFeature {
   isWeekend: boolean;
   daysToCheckIn: number; // stayDate - today (>= 0)
   state: SnapshotState;
-  currentAmountMinor: number | null;
-  priceSource: "override" | "base" | null;
+  /** manual price per platform — independent; either or both may be null ("not set") */
+  platformPrices: Record<Platform, FeaturePrice | null>;
   isOrphanNight: boolean;
 }
 
@@ -26,7 +37,10 @@ export interface StayFeature {
 export interface RevenueContext {
   today: string;
   timezone: string;
+  /** generic / legacy display currency; per-platform prices carry their own */
   currency: string;
+  /** default currency for a new price on each platform (Airbnb USD, Booking.com GEL) */
+  platformCurrency: Record<Platform, string>;
   outboundSyncPaused: boolean;
   occupancyPct: { d30: number; d60: number; d90: number };
   occupancySource: "snapshot" | "live";
@@ -43,6 +57,8 @@ export interface RevenueContext {
 export interface Opportunity {
   detector: OpportunityDetector;
   kind: Exclude<RecommendationKind, "HOLD">;
+  /** the channel this price move is scoped to; null => no price on either platform */
+  platform: Platform | null;
   roomId: string | null;
   roomName: string | null;
   stayDateStart: string;
@@ -58,6 +74,9 @@ export interface RecommendationDraft {
   fingerprint: string;
   detector: OpportunityDetector;
   kind: RecommendationKind;
+  platform: Platform | null;
+  /** currency of currentAmountMinor / recommended*Minor; null when no price is set */
+  currency: string | null;
   roomId: string | null;
   roomName: string | null;
   stayDateStart: string;

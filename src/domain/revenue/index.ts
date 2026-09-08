@@ -4,8 +4,8 @@ export { validateRecommendationDraft } from "./validate";
 export { buildDraft, buildConfidence, recFingerprint } from "./recommend";
 export { detectOpportunities } from "./detectors";
 export { buildFeatures } from "./features";
-export { resolveRoomPrice, loadPriceRows } from "./price";
-export { formatMoney, roundToUnit, signed } from "./money";
+export { resolveRoomPrice, resolveRoomPlatformPrices, loadPriceRows, PRICE_PLATFORMS } from "./price";
+export { formatMoney, roundToUnit, signed, currencySymbol } from "./money";
 export * from "./config";
 export type * from "./types";
 export type {
@@ -13,5 +13,7 @@ export type {
   RevenueOverviewRecommendation,
   HeatmapDay,
   HeatmapRoomCell,
+  HeatmapPlatformPrice,
+  HeatmapPlatformRec,
   HeatCell,
 } from "./overview";

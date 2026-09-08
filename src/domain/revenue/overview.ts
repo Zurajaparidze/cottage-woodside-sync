@@ -4,24 +4,42 @@ import { eachDayIso, isoFromDb, shiftIso, toDbDate } from "@/lib/dates";
 import { buildInventory } from "@/domain/inventory";
 import { DEFERRED_DETECTORS, HEATMAP_DAYS, OVERVIEW_RECOMMENDATION_LIMIT } from "./config";
 import { formatMoney } from "./money";
-import { loadPriceRows, resolveRoomPrice } from "./price";
-import type { SnapshotState } from "./types";
+import { loadPriceRows, resolveRoomPlatformPrices, PRICE_PLATFORMS } from "./price";
+import type { Platform, SnapshotState } from "./types";
 
 export type HeatCell = "raise" | "reduce" | "review" | "hold" | "insufficient";
+
+const platformLabel = (p: Platform): string => (p === "AIRBNB" ? "Airbnb" : "Booking.com");
+
+export interface HeatmapPlatformPrice {
+  platform: Platform;
+  currency: string;
+  amountMinor: number;
+  /** "$90" / "₾230" — pre-formatted so the UI never has to guess the symbol */
+  label: string;
+}
+
+export interface HeatmapPlatformRec {
+  id: string;
+  platform: Platform | null;
+  currency: string | null;
+  kind: string;
+  recommendedMinMinor: number | null;
+  recommendedMaxMinor: number | null;
+  /** "$72–$81 on Airbnb" / "review" / "set a price" */
+  recommendedLabel: string;
+  confidence: string;
+  reasons: string[];
+}
 
 export interface HeatmapRoomCell {
   roomId: string;
   roomName: string;
   state: SnapshotState;
-  priceMinor: number | null;
-  recommendation: {
-    id: string;
-    kind: string;
-    recommendedMinMinor: number | null;
-    recommendedMaxMinor: number | null;
-    confidence: string;
-    reasons: string[];
-  } | null;
+  /** 0–2 entries — one per platform that has a manual price for this night */
+  platformPrices: HeatmapPlatformPrice[];
+  /** 0–2 entries — open recommendations covering this (room, night), by platform */
+  recommendations: HeatmapPlatformRec[];
 }
 export interface HeatmapDay {
   date: string;
@@ -35,11 +53,13 @@ export interface RevenueOverviewRecommendation {
   detector: string;
   kind: string;
   status: string;
+  platform: string | null;
+  currency: string | null;
   roomName: string | null;
   stayDateStart: string;
   stayDateEnd: string;
-  currentLabel: string; // "$95" or "not set"
-  recommendedLabel: string; // "$84–$90" or "Estimate unavailable — …"
+  currentLabel: string; // "$95 on Airbnb" | "not set on Airbnb or Booking.com"
+  recommendedLabel: string; // "$84–$90 on Airbnb" | "Estimate unavailable — …"
   confidence: string;
   confidenceScore: number;
   reasons: string[];
@@ -51,6 +71,8 @@ export interface RevenueOverviewRecommendation {
 
 export interface RevenueOverview {
   currency: string;
+  airbnbCurrency: string;
+  bookingCurrency: string;
   today: string;
   outboundSyncPaused: boolean;
   recommendations: RevenueOverviewRecommendation[];
@@ -60,13 +82,24 @@ export interface RevenueOverview {
   lastGeneratedAtIso: string | null;
 }
 
+const currentPriceLabel = (amountMinor: number | null, currency: string | null, platform: string | null): string => {
+  if (amountMinor != null && currency != null && platform != null) {
+    return `${formatMoney(amountMinor, currency)} on ${platformLabel(platform as Platform)}`;
+  }
+  if (platform != null) return `not set on ${platformLabel(platform as Platform)}`;
+  return "not set on Airbnb or Booking.com";
+};
+
 const rangeLabel = (
   min: number | null,
   max: number | null,
   reason: string | null,
-  currency: string,
+  currency: string | null,
+  platform: string | null,
 ): string => {
-  if (min != null && max != null) return `${formatMoney(min, currency)}–${formatMoney(max, currency)}`;
+  if (min != null && max != null && currency != null && platform != null) {
+    return `${formatMoney(min, currency)}–${formatMoney(max, currency)} on ${platformLabel(platform as Platform)}`;
+  }
   return reason ? `Estimate unavailable — ${reason}` : "Estimate unavailable";
 };
 
@@ -76,6 +109,8 @@ export async function buildRevenueOverview(prisma: PrismaClient, opts: { now?: D
   const cfg = await prisma.propertyConfig.findFirst();
   const timezone = cfg?.timezone ?? "Asia/Tbilisi";
   const currency = cfg?.currency ?? "USD";
+  const airbnbCurrency = cfg?.airbnbCurrency ?? "USD";
+  const bookingCurrency = cfg?.bookingCurrency ?? "GEL";
   const today = DateTime.fromJSDate(now, { zone: "utc" }).setZone(timezone).toISODate() ?? isoFromDb(now);
   const heatEnd = shiftIso(today, HEATMAP_DAYS);
 
@@ -121,32 +156,52 @@ export async function buildRevenueOverview(prisma: PrismaClient, opts: { now?: D
     const dt = DateTime.fromISO(date, { zone: "utc" });
     const roomCells: HeatmapRoomCell[] = rooms.map((room) => {
       const state = stateByRoomDate.get(room.id)?.get(date) ?? "AVAILABLE";
-      const price = resolveRoomPrice(priceRows, room.id, date);
-      const rec = openRecs.find((r) => recCovers(r, room.id, date));
-      return {
-        roomId: room.id,
-        roomName: room.name,
-        state,
-        priceMinor: price?.amountMinor ?? null,
-        recommendation: rec
-          ? {
-              id: rec.id,
-              kind: rec.kind,
-              recommendedMinMinor: rec.recommendedMinMinor,
-              recommendedMaxMinor: rec.recommendedMaxMinor,
-              confidence: rec.confidence,
-              reasons: rec.reasons,
-            }
-          : null,
-      };
+      const resolved = resolveRoomPlatformPrices(priceRows, room.id, date);
+      const platformPrices: HeatmapPlatformPrice[] = [];
+      for (const p of PRICE_PLATFORMS) {
+        const rp = resolved[p];
+        if (rp) {
+          platformPrices.push({
+            platform: p,
+            currency: rp.currency,
+            amountMinor: rp.amountMinor,
+            label: formatMoney(rp.amountMinor, rp.currency),
+          });
+        }
+      }
+      const recommendations: HeatmapPlatformRec[] = openRecs
+        .filter((r) => recCovers(r, room.id, date))
+        .map((rec) => ({
+          id: rec.id,
+          platform: rec.platform,
+          currency: rec.currency,
+          kind: rec.kind,
+          recommendedMinMinor: rec.recommendedMinMinor,
+          recommendedMaxMinor: rec.recommendedMaxMinor,
+          recommendedLabel:
+            rec.kind === "INVESTIGATE"
+              ? rec.platform
+                ? `review ${platformLabel(rec.platform)}`
+                : "review"
+              : rangeLabel(
+                  rec.recommendedMinMinor,
+                  rec.recommendedMaxMinor,
+                  rec.estimateUnavailableReason,
+                  rec.currency,
+                  rec.platform,
+                ),
+          confidence: rec.confidence,
+          reasons: rec.reasons,
+        }));
+      return { roomId: room.id, roomName: room.name, state, platformPrices, recommendations };
     });
 
-    const kinds = new Set(roomCells.map((c) => c.recommendation?.kind).filter(Boolean));
+    const kinds = new Set(roomCells.flatMap((c) => c.recommendations.map((r) => r.kind)));
     let cell: HeatCell;
     if (kinds.has("INCREASE_PRICE")) cell = "raise";
     else if (kinds.has("DECREASE_PRICE")) cell = "reduce";
     else if (kinds.has("INVESTIGATE")) cell = "review";
-    else if (roomCells.some((c) => c.priceMinor != null && c.state === "AVAILABLE")) cell = "hold";
+    else if (roomCells.some((c) => c.platformPrices.length > 0 && c.state === "AVAILABLE")) cell = "hold";
     else cell = "insufficient";
 
     return { date, isWeekend: dt.weekday === 6 || dt.weekday === 7, cell, rooms: roomCells };
@@ -157,17 +212,19 @@ export async function buildRevenueOverview(prisma: PrismaClient, opts: { now?: D
     detector: r.detector,
     kind: r.kind,
     status: r.status,
+    platform: r.platform,
+    currency: r.currency,
     roomName: r.roomName,
     stayDateStart: isoFromDb(r.stayDateStart),
     stayDateEnd: isoFromDb(r.stayDateEnd),
-    currentLabel: r.currentAmountMinor != null ? formatMoney(r.currentAmountMinor, currency) : "not set",
-    recommendedLabel: rangeLabel(r.recommendedMinMinor, r.recommendedMaxMinor, r.estimateUnavailableReason, currency),
+    currentLabel: currentPriceLabel(r.currentAmountMinor, r.currency, r.platform),
+    recommendedLabel: rangeLabel(r.recommendedMinMinor, r.recommendedMaxMinor, r.estimateUnavailableReason, r.currency, r.platform),
     confidence: r.confidence,
     confidenceScore: r.confidenceScore,
     reasons: r.reasons,
     impactLabel:
-      r.impactMaxMinor != null
-        ? `up to ${formatMoney(r.impactMaxMinor, currency)}`
+      r.impactMaxMinor != null && r.currency != null
+        ? `up to ${formatMoney(r.impactMaxMinor, r.currency)}${r.platform ? ` on ${platformLabel(r.platform)}` : ""}`
         : null,
     impactDisclaimer: r.impactDisclaimer,
     generatedAtIso: r.generatedAt.toISOString(),
@@ -176,6 +233,8 @@ export async function buildRevenueOverview(prisma: PrismaClient, opts: { now?: D
 
   return {
     currency,
+    airbnbCurrency,
+    bookingCurrency,
     today,
     outboundSyncPaused: !(cfg?.outboundSyncEnabled ?? false),
     recommendations,

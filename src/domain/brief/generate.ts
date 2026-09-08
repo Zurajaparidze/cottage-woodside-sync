@@ -19,6 +19,7 @@ Rules — a violation causes your output to be discarded:
 - Reply with ONE minified JSON object only. No markdown, no prose outside JSON.
 - Shape: {"headline": string, "topActions": [{"text": string, "recommendationId": string|null}] (0-3 items), "opportunitySummary": string, "freshnessNote": string}
 - NEVER state a price, percentage or calendar date that is not present verbatim in CONTEXT.
+- Prices are PER CHANNEL. Airbnb and Booking.com hold separate prices in different currencies (CONTEXT.platformCurrencies). Quote a price only as a recommendation's currentPrice / recommendedRange already gives it — WITH its channel and its own currency symbol (e.g. "$87 on Airbnb", "₾230 on Booking.com"). Never write a bare amount, never put one channel's number next to the other channel's currency symbol, and never add / average / convert between the two.
 - Refer to a recommendation by copying its "id" into recommendationId. Use null for general remarks.
 - If CONTEXT.outboundSyncPaused is true, the FIRST sentence of headline OR the first topAction MUST say that approved price changes are entered manually in the Airbnb/Booking.com extranets (nothing is pushed automatically).
 - freshnessNote: one line on data recency using only CONTEXT.dataQuality / CONTEXT.pace fields.

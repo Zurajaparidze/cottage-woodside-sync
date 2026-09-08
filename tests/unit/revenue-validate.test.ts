@@ -8,6 +8,8 @@ function baseDraft(over: Partial<RecommendationDraft> = {}): RecommendationDraft
     fingerprint: "fp",
     detector: "last_minute",
     kind: "DECREASE_PRICE",
+    platform: "AIRBNB",
+    currency: "USD",
     roomId: "r1",
     roomName: "Room 1",
     stayDateStart: "2026-09-10",
@@ -20,6 +22,8 @@ function baseDraft(over: Partial<RecommendationDraft> = {}): RecommendationDraft
     confidenceScore: 0.6,
     signals: {
       detector: "last_minute",
+      platform: "AIRBNB",
+      currency: "USD",
       currentAmountMinor: 9000,
       recommendedMinMinor: 7700,
       recommendedMaxMinor: 8400,
@@ -31,7 +35,7 @@ function baseDraft(over: Partial<RecommendationDraft> = {}): RecommendationDraft
       "Room 1: 6 day(s) to check-in and still open.",
       "Next-30-day occupancy is 32%.",
       "7-day booking pace is -4 room-nights.",
-      "Suggested range: $77–$84 (current $90).",
+      "Suggested Airbnb range: $77–$84 (current $90 on Airbnb).",
     ],
     impactMinMinor: 0,
     impactMaxMinor: 7700,
@@ -106,5 +110,43 @@ describe("validateRecommendationDraft", () => {
 
   it("rejects a confidenceScore outside [0,1]", () => {
     expect(validateRecommendationDraft(baseDraft({ confidenceScore: 1.4, confidence: "HIGH" })).ok).toBe(false);
+  });
+
+  it("rejects a priced recommendation that does not name its platform", () => {
+    const d = baseDraft({ platform: null, signals: { ...baseDraft().signals, platform: null } });
+    expect(validateRecommendationDraft(d).violations.join(" ")).toMatch(/must name its platform/);
+  });
+
+  it("rejects a priced recommendation that does not carry its currency", () => {
+    const d = baseDraft({ currency: null, signals: { ...baseDraft().signals, currency: null } });
+    expect(validateRecommendationDraft(d).violations.join(" ")).toMatch(/must carry its currency/);
+  });
+
+  it("rejects a draft whose platform / currency disagree with signals", () => {
+    expect(validateRecommendationDraft(baseDraft({ platform: "BOOKING" })).violations.join(" ")).toMatch(
+      /platform does not match signals/,
+    );
+    expect(validateRecommendationDraft(baseDraft({ currency: "GEL" })).violations.join(" ")).toMatch(
+      /currency does not match signals/,
+    );
+  });
+
+  it("accepts a 'no price on either platform' prompt (platform + currency both null, no amounts)", () => {
+    const d = baseDraft({
+      kind: "DECREASE_PRICE",
+      platform: null,
+      currency: null,
+      currentAmountMinor: null,
+      recommendedMinMinor: null,
+      recommendedMaxMinor: null,
+      estimateUnavailableReason:
+        "No Airbnb (USD) or Booking.com (GEL) price on record for this room on these dates — set one in Settings › Pricing to get a recommended range.",
+      signals: { detector: "last_minute", platform: null, currency: null, currentAmountMinor: null, occupancyPct30: 32, paceNet7: -4 },
+      reasons: [
+        "Room 1: 6 day(s) to check-in and still open.",
+        "Estimate unavailable — No Airbnb (USD) or Booking.com (GEL) price on record for this room on these dates — set one in Settings › Pricing to get a recommended range.",
+      ],
+    });
+    expect(validateRecommendationDraft(d)).toEqual({ ok: true, violations: [] });
   });
 });

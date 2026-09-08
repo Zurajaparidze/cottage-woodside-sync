@@ -35,6 +35,8 @@ describe.skipIf(!hasTestDb)("recommendation approval workflow (integration)", ()
         detector: "orphan_night",
         kind: "DECREASE_PRICE",
         status: "PENDING",
+        platform: "AIRBNB",
+        currency: "USD",
         roomId: room2,
         roomName: "Room 2",
         stayDateStart: D(plusDays(14)),
@@ -62,7 +64,8 @@ describe.skipIf(!hasTestDb)("recommendation approval workflow (integration)", ()
         email: "admin@woodside.test",
       });
       expect(recommendation.status).toBe("APPROVED");
-      expect(instruction).toMatch(/Set Room 2 price .* on Airbnb and Booking\.com/);
+      expect(instruction).toMatch(/Set Room 2 price .* to \$72–\$81 on Airbnb/);
+      expect(instruction).not.toMatch(/₾|Booking\.com/); // an Airbnb instruction never mentions the other channel
       expect(instruction).toMatch(/manually|nothing is pushed automatically/i);
       const audit = await prisma.recommendationAction.findFirstOrThrow({ where: { recommendationId: rec.id } });
       expect(audit).toMatchObject({ kind: "APPROVED", actorUserId: "admin-1", actorEmail: "admin@woodside.test" });
@@ -103,9 +106,11 @@ describe.skipIf(!hasTestDb)("recommendation approval workflow (integration)", ()
       await expect(transitionRecommendation(prisma, rec.id, "approve", {})).rejects.toMatchObject({ status: 409 });
     });
 
-    it("copyInstruction never claims the platform was changed and reads as a manual task", () => {
-      const rec = {
+    it("copyInstruction is scoped to one channel + currency, never claims a push", () => {
+      const airbnb = {
         kind: "DECREASE_PRICE",
+        platform: "AIRBNB",
+        currency: "USD",
         roomName: "Room 3",
         stayDateStart: D("2026-09-14"),
         stayDateEnd: D("2026-09-17"),
@@ -113,10 +118,16 @@ describe.skipIf(!hasTestDb)("recommendation approval workflow (integration)", ()
         recommendedMaxMinor: 8100,
         reasons: ["x"],
       } as unknown as Recommendation;
-      const s = copyInstruction(rec, "USD");
-      expect(s).toMatch(/\$72–\$81/);
+      const s = copyInstruction(airbnb);
+      expect(s).toMatch(/\$72–\$81 on Airbnb/);
+      expect(s).not.toMatch(/₾|Booking\.com/);
       expect(s).not.toMatch(/changed on|updated on|pushed to/i);
       expect(s).toMatch(/manually/i);
+
+      const booking = { ...airbnb, platform: "BOOKING", currency: "GEL", recommendedMinMinor: 18000, recommendedMaxMinor: 21000 } as unknown as Recommendation;
+      const b = copyInstruction(booking);
+      expect(b).toMatch(/₾180–₾210 on Booking\.com/);
+      expect(b).not.toMatch(/\$|\bAirbnb\b/);
     });
   });
 

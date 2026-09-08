@@ -13,7 +13,9 @@ import {
   WEAK_DEMAND_OCCUPANCY_CEIL_PCT,
 } from "./config";
 import { formatMoney, roundToUnit } from "./money";
-import type { Confidence, Opportunity, RecommendationDraft, RevenueContext } from "./types";
+import type { Confidence, Opportunity, Platform, RecommendationDraft, RevenueContext } from "./types";
+
+const platformLabel = (p: Platform): string => (p === "AIRBNB" ? "Airbnb" : "Booking.com");
 
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -58,8 +60,13 @@ export function buildConfidence(
   return { score, bucket, components };
 }
 
-export const recFingerprint = (detector: string, roomId: string | null, start: string, end: string): string =>
-  createHash("sha256").update(`${detector}|${roomId ?? ""}|${start}|${end}`).digest("hex");
+export const recFingerprint = (
+  detector: string,
+  platform: Platform | null,
+  roomId: string | null,
+  start: string,
+  end: string,
+): string => createHash("sha256").update(`${detector}|${platform ?? ""}|${roomId ?? ""}|${start}|${end}`).digest("hex");
 
 const IMPACT_DISCLAIMER =
   "Rough planning figure, not a forecast — no demand model or historical price-elasticity is used; it assumes the date would otherwise go unsold.";
@@ -74,10 +81,13 @@ const IMPACT_DISCLAIMER =
 export function buildDraft(
   opp: Opportunity,
   ctx: RevenueContext,
-  priceFor: (roomId: string, dateIso: string) => number | null,
+  priceFor: (roomId: string, platform: Platform, dateIso: string) => { amountMinor: number; currency: string } | null,
   now: Date,
 ): RecommendationDraft {
-  const current = opp.roomId ? priceFor(opp.roomId, opp.stayDateStart) : null;
+  const resolved =
+    opp.roomId && opp.platform ? priceFor(opp.roomId, opp.platform, opp.stayDateStart) : null;
+  const current = resolved?.amountMinor ?? null;
+  const currency = resolved?.currency ?? null;
   const nights = nightsBetween(opp.stayDateStart, opp.stayDateEnd);
 
   let recMinMinor: number | null = null;
@@ -87,7 +97,9 @@ export function buildDraft(
   if (opp.kind !== "INVESTIGATE") {
     if (current == null) {
       estimateUnavailableReason =
-        "No current price on record for this room on these dates — set one in Settings › Pricing to get a recommended range.";
+        opp.platform == null
+          ? `No Airbnb (${ctx.platformCurrency.AIRBNB}) or Booking.com (${ctx.platformCurrency.BOOKING}) price on record for this room on these dates — set one in Settings › Pricing to get a recommended range.`
+          : `No ${platformLabel(opp.platform)} (${ctx.platformCurrency[opp.platform]}) price on record for this room on these dates — set one in Settings › Pricing to get a recommended range.`;
     } else {
       const band =
         opp.kind === "DECREASE_PRICE"
@@ -127,6 +139,8 @@ export function buildDraft(
 
   const signals: Record<string, unknown> = {
     detector: opp.detector,
+    platform: opp.platform,
+    currency,
     ...opp.evidence,
     currentAmountMinor: current,
     recommendedMinMinor: recMinMinor,
@@ -149,18 +163,20 @@ export function buildDraft(
   };
 
   const reasons = [...opp.reasonParts];
-  if (recMinMinor != null && recMaxMinor != null && current != null) {
+  if (recMinMinor != null && recMaxMinor != null && current != null && currency != null && opp.platform != null) {
     reasons.push(
-      `Suggested range: ${formatMoney(recMinMinor, ctx.currency)}–${formatMoney(recMaxMinor, ctx.currency)} (current ${formatMoney(current, ctx.currency)}).`,
+      `Suggested ${platformLabel(opp.platform)} range: ${formatMoney(recMinMinor, currency)}–${formatMoney(recMaxMinor, currency)} (current ${formatMoney(current, currency)} on ${platformLabel(opp.platform)}).`,
     );
   } else if (estimateUnavailableReason) {
     reasons.push(`Estimate unavailable — ${estimateUnavailableReason}`);
   }
 
   return {
-    fingerprint: recFingerprint(opp.detector, opp.roomId, opp.stayDateStart, opp.stayDateEnd),
+    fingerprint: recFingerprint(opp.detector, opp.platform, opp.roomId, opp.stayDateStart, opp.stayDateEnd),
     detector: opp.detector,
     kind: opp.kind,
+    platform: opp.platform,
+    currency,
     roomId: opp.roomId,
     roomName: opp.roomName,
     stayDateStart: opp.stayDateStart,

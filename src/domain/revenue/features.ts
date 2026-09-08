@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { ORPHAN_MAX_GAP_NIGHTS } from "./config";
-import { resolveRoomPrice, type PriceRow } from "./price";
+import { resolveRoomPlatformPrices, type PriceRow } from "./price";
 import type { SnapshotState, StayFeature } from "./types";
 
 const daysBetween = (fromIso: string, toIso: string): number =>
@@ -52,7 +52,7 @@ export function buildFeatures(input: {
     for (let idx = 0; idx < stayDates.length; idx++) {
       const stayDate = stayDates[idx]!;
       const dt = DateTime.fromISO(stayDate, { zone: "utc" });
-      const price = resolveRoomPrice(priceRows, room.id, stayDate);
+      const prices = resolveRoomPlatformPrices(priceRows, room.id, stayDate);
       out.push({
         roomId: room.id,
         roomName: room.name,
@@ -61,8 +61,14 @@ export function buildFeatures(input: {
         isWeekend: dt.weekday === 6 || dt.weekday === 7,
         daysToCheckIn: Math.max(0, daysBetween(today, stayDate)),
         state: seq[idx]!,
-        currentAmountMinor: price?.amountMinor ?? null,
-        priceSource: price?.source ?? null,
+        platformPrices: {
+          AIRBNB: prices.AIRBNB
+            ? { amountMinor: prices.AIRBNB.amountMinor, currency: prices.AIRBNB.currency, source: prices.AIRBNB.source }
+            : null,
+          BOOKING: prices.BOOKING
+            ? { amountMinor: prices.BOOKING.amountMinor, currency: prices.BOOKING.currency, source: prices.BOOKING.source }
+            : null,
+        },
         isOrphanNight: orphan[idx]!,
       });
     }

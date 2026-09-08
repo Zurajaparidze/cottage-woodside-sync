@@ -68,6 +68,8 @@ describe.skipIf(!hasTestDb)("AI Daily Brief generation (integration, mocked AI)"
         detector: "orphan_night",
         kind: "DECREASE_PRICE",
         status: "PENDING",
+        platform: "AIRBNB",
+        currency: "USD",
         roomId: room2,
         roomName: "Room 2",
         stayDateStart: D(plusDays(14)),
@@ -77,7 +79,7 @@ describe.skipIf(!hasTestDb)("AI Daily Brief generation (integration, mocked AI)"
         recommendedMaxMinor: 8100,
         confidence: "HIGH",
         confidenceScore: 0.79,
-        signals: { detector: "orphan_night" },
+        signals: { detector: "orphan_night", platform: "AIRBNB", currency: "USD" },
         reasons: ["a 1-night gap"],
         impactMaxMinor: 7200,
         impactDisclaimer: "rough",
@@ -104,7 +106,7 @@ describe.skipIf(!hasTestDb)("AI Daily Brief generation (integration, mocked AI)"
     const ctx = await buildBriefContext(prisma, { now: now() });
     const good = JSON.stringify({
       headline: "Outbound sync is paused — enter approved changes by hand in the Airbnb/Booking.com extranets.",
-      topActions: [{ text: `Reduce Room 2 for ${ctx.topRecommendations[0]!.dateLabel} to $72–$81 (now $90).`, recommendationId: rec.id }],
+      topActions: [{ text: `Reduce Room 2 for ${ctx.topRecommendations[0]!.dateLabel} to $72–$81 on Airbnb (now $90 on Airbnb).`, recommendationId: rec.id }],
       opportunitySummary: `One orphan night on Room 2. Next-30-day occupancy is ${ctx.occupancy.d30.pct}%. Market comparison is not available yet.`,
       freshnessNote: `Snapshot history ${ctx.dataQuality.historyDays} days.`,
     });
@@ -178,7 +180,7 @@ describe.skipIf(!hasTestDb)("AI Daily Brief generation (integration, mocked AI)"
     });
     const good = JSON.stringify({
       headline: "Outbound sync is paused — enter approved changes by hand in the Airbnb/Booking.com extranets.",
-      topActions: [{ text: `Reduce Room 2 for ${ctx.topRecommendations[0]!.dateLabel} to $72–$81 (now $90).`, recommendationId: rec.id }],
+      topActions: [{ text: `Reduce Room 2 for ${ctx.topRecommendations[0]!.dateLabel} to $72–$81 on Airbnb (now $90 on Airbnb).`, recommendationId: rec.id }],
       opportunitySummary: "One orphan night on Room 2. Market comparison is not available yet.",
       freshnessNote: `Snapshot history ${ctx.dataQuality.historyDays} days.`,
     });
@@ -218,7 +220,7 @@ describe.skipIf(!hasTestDb)("AI Daily Brief generation (integration, mocked AI)"
     const badShape = JSON.stringify({ headline: "y".repeat(200), topActions: [], opportunitySummary: "s", freshnessNote: "f" });
     const hallucinatedButWellShaped = JSON.stringify({
       headline: "Outbound sync is paused — changes are manual.",
-      topActions: [{ text: "Raise the rate to $250 for the holiday peak.", recommendationId: null }],
+      topActions: [{ text: "Raise the Airbnb rate to $250 for the holiday peak.", recommendationId: null }],
       opportunitySummary: "Market demand is up 60% versus comparable cabins nearby.",
       freshnessNote: "Fresh.",
     });
@@ -227,7 +229,7 @@ describe.skipIf(!hasTestDb)("AI Daily Brief generation (integration, mocked AI)"
     expect(client.calls).toBe(2);
     expect(b.status).toBe("FALLBACK");
     expect(b.aiAttempt).toBeNull();
-    expect(b.validationError).toMatch(/unverified amount: \$250|unverified percentage: 60%/);
+    expect(b.validationError).toMatch(/unverified (?:Airbnb )?amount: \$250|unverified percentage: 60%/);
     expect(b.opportunitySummary).not.toMatch(/\$250|60%/);
   });
 
@@ -235,7 +237,7 @@ describe.skipIf(!hasTestDb)("AI Daily Brief generation (integration, mocked AI)"
     await seedRec();
     const hallucinated = JSON.stringify({
       headline: "Outbound sync is paused — changes are manual.",
-      topActions: [{ text: "Raise the rate to $250 for the holiday peak.", recommendationId: null }],
+      topActions: [{ text: "Raise the Airbnb rate to $250 for the holiday peak.", recommendationId: null }],
       opportunitySummary: "Market demand is up 60% versus comparable cabins nearby.",
       freshnessNote: "Fresh.",
     });
@@ -244,7 +246,7 @@ describe.skipIf(!hasTestDb)("AI Daily Brief generation (integration, mocked AI)"
     // the fabrication is still caught after the fence is removed.
     const b = await generateDailyBrief(prisma, { anthropic: mockAnthropic("```json\n" + hallucinated + "\n```"), now: now() });
     expect(b.status).toBe("FALLBACK");
-    expect(b.validationError).toMatch(/unverified amount: \$250|unverified percentage: 60%/);
+    expect(b.validationError).toMatch(/unverified (?:Airbnb )?amount: \$250|unverified percentage: 60%/);
     // the shown content is the deterministic fallback, not the hallucinated text
     expect(b.opportunitySummary).not.toMatch(/\$250|60%/);
     expect(b.headline.length).toBeGreaterThan(0);

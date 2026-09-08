@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Platform, PrismaClient } from "@prisma/client";
 import { DateTime } from "luxon";
 import { isoFromDb } from "@/lib/dates";
 import { computeOccupancy } from "@/domain/analytics/occupancy";
@@ -7,16 +7,22 @@ import { computeDataQuality } from "@/domain/analytics/quality";
 import { DEFERRED_DETECTORS } from "@/domain/revenue/config";
 import { formatMoney } from "@/domain/revenue/money";
 
+const platformLabel = (p: Platform): string => (p === "AIRBNB" ? "Airbnb" : "Booking.com");
+
 export interface BriefContextRecommendation {
   id: string;
   kind: string;
   detector: string;
+  /** which channel the price move is for; null => no price set on either */
+  platform: string | null;
+  /** currency of currentPrice / recommendedRange; null => no price */
+  currency: string | null;
   roomName: string | null;
   dateLabel: string; // "14–16 Sep"
   stayDateStart: string;
   stayDateEnd: string;
-  currentPrice: string; // "$95" | "not set"
-  recommendedRange: string; // "$84–$90" | "Estimate unavailable"
+  currentPrice: string; // "$95 on Airbnb" | "not set on Airbnb or Booking.com"
+  recommendedRange: string; // "$84–$90 on Airbnb" | "Estimate unavailable"
   confidence: string;
   confidenceScore: number;
   reasons: string[];
@@ -49,6 +55,8 @@ export interface BriefContext {
   };
   openRecommendationCount: number;
   topRecommendations: BriefContextRecommendation[];
+  /** the currency each channel prices in — a price must be quoted in its own */
+  platformCurrencies: { airbnb: string; booking: string };
   deferred: { detector: string; reason: string }[];
 }
 
@@ -75,7 +83,8 @@ export async function buildBriefContext(
   const topN = opts.topN ?? 3;
   const cfg = await prisma.propertyConfig.findFirst();
   const timezone = cfg?.timezone ?? "Asia/Tbilisi";
-  const currency = cfg?.currency ?? "USD";
+  const airbnbCurrency = cfg?.airbnbCurrency ?? "USD";
+  const bookingCurrency = cfg?.bookingCurrency ?? "GEL";
   const date = DateTime.fromJSDate(now, { zone: "utc" }).setZone(timezone).toISODate() ?? isoFromDb(now);
 
   const [occupancy, pace, quality, feeds, openRecs, openCount] = await Promise.all([
@@ -104,8 +113,16 @@ export async function buildBriefContext(
     return w?.status === "ok" ? (w.trailing?.net ?? null) : null;
   };
 
-  const rangeStr = (min: number | null, max: number | null): string =>
-    min != null && max != null ? `${formatMoney(min, currency)}–${formatMoney(max, currency)}` : "Estimate unavailable";
+  const currentPriceStr = (amountMinor: number | null, cur: string | null, platform: string | null): string => {
+    if (amountMinor != null && cur != null && platform != null) {
+      return `${formatMoney(amountMinor, cur)} on ${platformLabel(platform as Platform)}`;
+    }
+    return platform != null ? `not set on ${platformLabel(platform as Platform)}` : "not set on Airbnb or Booking.com";
+  };
+  const rangeStr = (min: number | null, max: number | null, cur: string | null, platform: string | null): string =>
+    min != null && max != null && cur != null && platform != null
+      ? `${formatMoney(min, cur)}–${formatMoney(max, cur)} on ${platformLabel(platform as Platform)}`
+      : "Estimate unavailable";
 
   return {
     date,
@@ -137,16 +154,19 @@ export async function buildBriefContext(
       id: r.id,
       kind: r.kind,
       detector: r.detector,
+      platform: r.platform,
+      currency: r.currency,
       roomName: r.roomName,
       dateLabel: dateLabel(isoFromDb(r.stayDateStart), isoFromDb(r.stayDateEnd)),
       stayDateStart: isoFromDb(r.stayDateStart),
       stayDateEnd: isoFromDb(r.stayDateEnd),
-      currentPrice: r.currentAmountMinor != null ? formatMoney(r.currentAmountMinor, currency) : "not set",
-      recommendedRange: rangeStr(r.recommendedMinMinor, r.recommendedMaxMinor),
+      currentPrice: currentPriceStr(r.currentAmountMinor, r.currency, r.platform),
+      recommendedRange: rangeStr(r.recommendedMinMinor, r.recommendedMaxMinor, r.currency, r.platform),
       confidence: r.confidence,
       confidenceScore: r.confidenceScore,
       reasons: r.reasons,
     })),
+    platformCurrencies: { airbnb: airbnbCurrency, booking: bookingCurrency },
     deferred: DEFERRED_DETECTORS,
   };
 }

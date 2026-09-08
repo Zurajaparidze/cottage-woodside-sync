@@ -65,6 +65,16 @@ export function validateRecommendationDraft(draft: RecommendationDraft): { ok: b
     v.push("currentAmountMinor does not match signals.currentAmountMinor");
   }
 
+  // ── platform + currency must accompany any stated price (never a bare number) ──
+  const hasAmount =
+    draft.currentAmountMinor != null || draft.recommendedMinMinor != null || draft.recommendedMaxMinor != null;
+  if (hasAmount && draft.platform == null) v.push("a recommendation that states a price must name its platform");
+  if (hasAmount && draft.currency == null) v.push("a recommendation that states a price must carry its currency");
+  if (draft.currency != null && draft.platform == null) v.push("currency is set without a platform");
+  if (draft.platform != null && draft.currency == null && hasAmount) v.push("platform is set without a currency");
+  if ((startSig.platform ?? null) !== (draft.platform ?? null)) v.push("platform does not match signals.platform");
+  if ((startSig.currency ?? null) !== (draft.currency ?? null)) v.push("currency does not match signals.currency");
+
   // ── recommended range sanity + direction ──
   const { recommendedMinMinor: lo, recommendedMaxMinor: hi, currentAmountMinor: cur, kind } = draft;
   if (lo != null || hi != null) {
