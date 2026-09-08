@@ -59,13 +59,17 @@ const createSchema = z
   .object({
     roomId: z.string().min(1),
     platform: z.enum(["AIRBNB", "BOOKING"]),
-    amountMinor: z.number().int().min(0).max(100_000_00),
+    amountMinor: z
+      .number({ invalid_type_error: "amount must be a number" })
+      .int("amount must be a whole number of minor units")
+      .min(1, "amount must be greater than zero")
+      .max(100_000_00, "amount is too large"),
     startDate: z.string().regex(ISO).nullable().optional(),
     endDate: z.string().regex(ISO).nullable().optional(),
     note: z.string().max(300).optional(),
   })
   .refine((b) => (b.startDate == null) === (b.endDate == null), "startDate and endDate must both be set or both be null")
-  .refine((b) => b.startDate == null || b.endDate == null || b.endDate > b.startDate, "endDate must be after startDate");
+  .refine((b) => b.startDate == null || b.endDate == null || b.endDate > b.startDate, "the To date must be after the From date");
 
 export async function POST(req: NextRequest) {
   const auth = await requireApiUser();
@@ -75,7 +79,9 @@ export async function POST(req: NextRequest) {
   try {
     body = createSchema.parse(await req.json());
   } catch (err) {
-    return NextResponse.json({ error: err instanceof z.ZodError ? err.issues : "invalid body" }, { status: 400 });
+    // return a readable string (apiFetch shows it verbatim), not a raw ZodError issue list
+    const msg = err instanceof z.ZodError ? (err.issues[0]?.message ?? "invalid request body") : "invalid request body";
+    return NextResponse.json({ error: msg }, { status: 400 });
   }
 
   const room = await prisma.room.findUnique({ where: { id: body.roomId }, select: { id: true } });

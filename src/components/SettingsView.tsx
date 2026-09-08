@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, Plus, RotateCw, Trash2 } from "lucide-react";
 import { apiFetch, timeAgo } from "@/components/ui";
 import { ChannelBadge, SectionHeading, StatusBadge, Surface, cn } from "@/components/ds";
+import { MAX_PRICE_MINOR, minorToMajorString, parsePriceToMinor } from "@/components/priceInput";
 
 interface Room {
   id: string;
@@ -141,11 +142,7 @@ interface PriceRoom {
   platforms: Record<PricePlatform, PlatformPrices>;
 }
 
-const toMinor = (major: string): number | null => {
-  const n = Number(major);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
-};
-const toMajor = (m: number) => (m / 100).toString();
+const MAX_PRICE_MAJOR = MAX_PRICE_MINOR / 100;
 
 function PricingPanel() {
   const [rooms, setRooms] = useState<PriceRoom[]>([]);
@@ -192,7 +189,7 @@ function PlatformPriceBlock({
   data: PlatformPrices;
   onChanged: () => void;
 }) {
-  const [base, setBase] = useState(data.base ? toMajor(data.base.amountMinor) : "");
+  const [base, setBase] = useState(data.base ? minorToMajorString(data.base.amountMinor) : "");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [ov, setOv] = useState({ amount: "", startDate: "", endDate: "" });
@@ -203,24 +200,28 @@ function PlatformPriceBlock({
   }
 
   async function saveBase() {
-    const amountMinor = toMinor(base);
-    if (amountMinor == null) return setErr("Enter a valid amount");
+    const amountMinor = parsePriceToMinor(base);
+    if (amountMinor == null) return setErr(`Enter a valid ${cur} price — a positive number like 120 or 120.50.`);
+    if (amountMinor > MAX_PRICE_MINOR) return setErr(`Price is too large (max ${MAX_PRICE_MAJOR.toLocaleString()}).`);
     setBusy("base");
     setErr(null);
     try {
       await post({ amountMinor });
       onChanged();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed");
+      setErr(e instanceof Error ? e.message : "Save failed — the price was not stored. Try again.");
     } finally {
       setBusy(null);
     }
   }
 
   async function addOverride() {
-    const amountMinor = toMinor(ov.amount);
-    if (amountMinor == null || !ov.startDate || !ov.endDate || ov.endDate <= ov.startDate) {
-      return setErr("Override needs an amount and a valid date range");
+    const amountMinor = parsePriceToMinor(ov.amount);
+    if (amountMinor == null) return setErr(`Enter a valid override amount — a positive ${cur} number like 150 or 150.50.`);
+    if (amountMinor > MAX_PRICE_MINOR) return setErr(`Override amount is too large (max ${MAX_PRICE_MAJOR.toLocaleString()}).`);
+    if (!ov.startDate || !ov.endDate) return setErr("Pick both a From and a To date for the override.");
+    if (ov.endDate <= ov.startDate) {
+      return setErr("The To date must be after From — it is exclusive, so for a single night set To to the next day.");
     }
     setBusy("ov");
     setErr(null);
@@ -229,7 +230,7 @@ function PlatformPriceBlock({
       setOv({ amount: "", startDate: "", endDate: "" });
       onChanged();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed");
+      setErr(e instanceof Error ? e.message : "Save failed — the override was not stored. Try again.");
     } finally {
       setBusy(null);
     }
@@ -295,7 +296,11 @@ function PlatformPriceBlock({
           <Plus className="h-3.5 w-3.5" strokeWidth={2.5} /> Add
         </button>
       </div>
-      {err ? <p className="text-xs text-danger">{err}</p> : null}
+      {err ? (
+        <p role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs font-medium text-danger">
+          {err}
+        </p>
+      ) : null}
     </div>
   );
 }

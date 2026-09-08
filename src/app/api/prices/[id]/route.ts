@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 const patchSchema = z.object({
-  amountMinor: z.number().int().min(0).max(100_000_00).optional(),
+  amountMinor: z.number().int().min(1).max(100_000_00).optional(),
   startDate: z.string().regex(ISO).optional(),
   endDate: z.string().regex(ISO).optional(),
   note: z.string().max(300).nullable().optional(),
