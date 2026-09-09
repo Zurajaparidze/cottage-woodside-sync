@@ -1,9 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Lock, X } from "lucide-react";
 import { apiFetch } from "@/components/ui";
 import { ChannelBadge, StatusBadge, Surface, cn } from "@/components/ds";
+
+const inputCls =
+  "w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-pine";
+const btnPine =
+  "inline-flex items-center justify-center gap-1.5 rounded-xl bg-pine px-3.5 py-2 text-xs font-semibold text-cream transition-colors hover:bg-pine-hover disabled:opacity-50";
 
 interface CalEvent {
   id: string;
@@ -202,6 +207,8 @@ export function CalendarView() {
   const [inventory, setInventory] = useState<InventoryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<CalEvent | null>(null);
+  const [blocking, setBlocking] = useState(false);
+  const [blockFrom, setBlockFrom] = useState<string | null>(null);
   const [mobileDay, setMobileDay] = useState<string>(iso(now));
   const stripRef = useRef<HTMLDivElement>(null);
 
@@ -278,6 +285,15 @@ export function CalendarView() {
           </p>
         </div>
         <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => {
+              setBlockFrom(null);
+              setBlocking(true);
+            }}
+            className="mr-1 inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
+          >
+            <Lock className="h-3.5 w-3.5" strokeWidth={2.25} /> Block a room
+          </button>
           <button
             onClick={() => shift(-1)}
             aria-label="Previous month"
@@ -392,11 +408,22 @@ export function CalendarView() {
                 month: "long",
               })}
             </div>
-            {mobileInv ? (
-              <StatusBadge tone={mobileInv.soldOut ? "critical" : mobileInv.availableCount === totalRooms ? "healthy" : "highlight"} size="sm">
-                {mobileInv.soldOut ? "Sold out" : `${mobileInv.availableCount} / ${totalRooms} free`}
-              </StatusBadge>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {mobileInv ? (
+                <StatusBadge tone={mobileInv.soldOut ? "critical" : mobileInv.availableCount === totalRooms ? "healthy" : "highlight"} size="sm">
+                  {mobileInv.soldOut ? "Sold out" : `${mobileInv.availableCount} / ${totalRooms} free`}
+                </StatusBadge>
+              ) : null}
+              <button
+                onClick={() => {
+                  setBlockFrom(mobileDay);
+                  setBlocking(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-semibold text-ink-muted transition-colors hover:text-ink"
+              >
+                <Lock className="h-3 w-3" strokeWidth={2.5} /> Block
+              </button>
+            </div>
           </div>
           <div className="p-3">
             <DayRooms inv={mobileInv} eventsById={eventsById} onOpen={setSelected} />
@@ -405,6 +432,18 @@ export function CalendarView() {
       </div>
 
       {loading ? <p className="text-sm text-ink-muted">Loading…</p> : null}
+
+      {blocking ? (
+        <BlockRoomForm
+          rooms={data?.rooms ?? []}
+          defaultFrom={blockFrom ?? undefined}
+          onClose={() => setBlocking(false)}
+          onDone={() => {
+            setBlocking(false);
+            void load();
+          }}
+        />
+      ) : null}
 
       {selected ? (
         <EventDetail
@@ -418,6 +457,130 @@ export function CalendarView() {
           candidateRooms={data?.rooms ?? []}
         />
       ) : null}
+    </div>
+  );
+}
+
+/* ─────────────────────────── block a room (bottom sheet on mobile) ─────────────────────────── */
+
+function BlockRoomForm({
+  rooms,
+  defaultFrom,
+  onClose,
+  onDone,
+}: {
+  rooms: { id: string; name: string }[];
+  defaultFrom?: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [roomId, setRoomId] = useState(rooms[0]?.id ?? "");
+  const [from, setFrom] = useState(defaultFrom ?? "");
+  const [to, setTo] = useState(defaultFrom ? addDays(defaultFrom, 1) : "");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function submit() {
+    if (!roomId) return setErr("Pick a room to block.");
+    if (!from || !to) return setErr("Pick both a From and a To date.");
+    if (to <= from) {
+      return setErr("The To date must be after From — To is the first night the room is free again (checkout day).");
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      await apiFetch(`/api/rooms/${roomId}/block`, {
+        method: "POST",
+        body: JSON.stringify({ startDate: from, endDate: to, reason: reason.trim() || undefined }),
+      });
+      onDone();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not create the block — nothing was saved. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end bg-charcoal/40 lg:static lg:z-auto lg:mt-4 lg:block lg:bg-transparent"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <Surface className="max-h-[85vh] w-full overflow-y-auto rounded-b-none rounded-t-3xl lg:max-h-none lg:max-w-md lg:rounded-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-3.5">
+          <div className="font-display text-[17px] font-medium text-ink">Block a room</div>
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-ink-subtle transition-colors hover:bg-surface-sunken hover:text-ink"
+          >
+            <X className="h-4 w-4" strokeWidth={2.25} />
+          </button>
+        </div>
+        <div className="space-y-3 p-5">
+          <p className="text-xs text-ink-muted">
+            Marks a room unavailable for a walk-in / phone booking taken outside Airbnb or Booking.com. It shows as a{" "}
+            <b>Manual block</b> everywhere and, while outbound sync is on, closes those nights on the channel calendars.
+          </p>
+
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-ink-subtle">Room</span>
+            <select className={inputCls} value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+              {rooms.length === 0 ? <option value="">No rooms</option> : null}
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name.split(" — ")[0]}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-ink-subtle">From (first blocked night)</span>
+              <input type="date" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-ink-subtle">To (first free night — checkout day)</span>
+              <input type="date" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} />
+            </label>
+          </div>
+          <p className="text-[11px] text-ink-subtle">
+            Same as reservations elsewhere: a Fri→Sun stay is From <b>Fri</b>, To <b>Sun</b> (Sun is free again).
+          </p>
+
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-ink-subtle">Reason (optional)</span>
+            <input
+              className={inputCls}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g. phone booking — Ana K."
+              maxLength={200}
+            />
+          </label>
+
+          {err ? (
+            <p role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs font-medium text-danger">
+              {err}
+            </p>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              onClick={onClose}
+              className="rounded-xl border border-border px-3.5 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
+            >
+              Cancel
+            </button>
+            <button onClick={submit} disabled={busy} className={btnPine}>
+              <Lock className="h-3.5 w-3.5" strokeWidth={2.5} /> Block room
+            </button>
+          </div>
+        </div>
+      </Surface>
     </div>
   );
 }
@@ -448,6 +611,21 @@ function EventDetail({
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
+
+  async function unblock() {
+    setPending(true);
+    setErr(null);
+    try {
+      await apiFetch(`/api/rooms/${ev.roomId}/unblock`, {
+        method: "POST",
+        body: JSON.stringify({ reservationId: ev.id }),
+      });
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not remove the block — nothing changed. Try again.");
+      setPending(false);
+    }
+  }
 
   async function reassign() {
     if (!ev.pooledAllocationId) return;
@@ -513,10 +691,28 @@ function EventDetail({
             <dd className="text-xs text-ink-muted">{new Date(ev.lastSeenAt).toLocaleString()}</dd>
           </dl>
 
-          <p className="mt-4 text-xs text-ink-subtle">
-            Neither Airbnb nor Booking.com include the guest&apos;s name in their calendar export — this is all either
-            platform exposes.
-          </p>
+          {ev.source === "MANUAL" ? (
+            <div className="mt-4 rounded-xl border border-border p-3.5">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">Manual block</div>
+              <p className="mt-1 text-xs text-ink-muted">
+                Entered by hand — not from a channel feed. Removing it frees {ev.roomName} for {ev.startDate} → {ev.endDate}{" "}
+                and reopens those nights on the outbound feeds (when outbound sync is on).
+              </p>
+              {err ? <p className="mt-2 text-xs text-danger">{err}</p> : null}
+              <button
+                onClick={unblock}
+                disabled={pending}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl border border-danger/40 px-3 py-1.5 text-xs font-semibold text-danger transition-colors hover:bg-danger/10 disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2.5} /> Remove block
+              </button>
+            </div>
+          ) : (
+            <p className="mt-4 text-xs text-ink-subtle">
+              Neither Airbnb nor Booking.com include the guest&apos;s name in their calendar export — this is all either
+              platform exposes.
+            </p>
+          )}
 
           {spread.length > 1 ? (
             <p className="mt-3 rounded-xl bg-surface-sunken/70 px-3 py-2 text-xs text-ink">
