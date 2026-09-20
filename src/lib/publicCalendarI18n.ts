@@ -11,7 +11,7 @@ export function parseLang(raw: string | undefined): PublicCalendarLang {
   return raw === "en" ? "en" : DEFAULT_LANG;
 }
 
-interface Dict {
+export interface Dict {
   title: string;
   heading: string;
   intro: string;
@@ -32,7 +32,7 @@ const ka: Dict = {
   title: "Cottage Woodside — თავისუფალი ოთახები",
   heading: "თავისუფალი ოთახები",
   intro: "მხოლოდ ხელმისაწვდომობა — დაჯავშნის დეტალებისთვის დაგვიკავშირდით პირდაპირ.",
-  legendAvailable: "თავისუფალია",
+  legendAvailable: "თავისუფალი",
   legendOccupied: "დაკავებული ოთახები მითითებულია არხის მიხედვით (Airbnb / Booking.com / ხელით)",
   soldOut: "სავსეა",
   nAvailable: (n) => `${n} თავისუფალი`,
@@ -60,10 +60,10 @@ const en: Dict = {
   title: "Cottage Woodside — Room Availability",
   heading: "Room availability",
   intro: "This shows availability only — for booking details please contact us directly.",
-  legendAvailable: "Available",
+  legendAvailable: "Free",
   legendOccupied: "Occupied rooms are labeled by channel (Airbnb / Booking.com / Manual)",
-  soldOut: "Fully booked",
-  nAvailable: (n) => `${n} available`,
+  soldOut: "Full",
+  nAvailable: (n) => `${n} free`,
   prev: "‹ Previous",
   next: "Next ›",
   weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],

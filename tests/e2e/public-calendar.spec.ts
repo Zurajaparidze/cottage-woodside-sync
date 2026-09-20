@@ -121,7 +121,7 @@ test("public calendar: correct token renders it with no login, wrong/missing tok
   await guestPage.getByRole("link", { name: "English" }).click();
   await expect(guestPage).toHaveURL(/lang=en/);
   await expect(guestPage.locator("h1")).toHaveText("Room availability");
-  await expect(guestPage.getByText("Available", { exact: true })).toBeVisible();
+  await expect(guestPage.getByText("Free", { exact: true }).first()).toBeVisible();
 
   await guestPage.getByRole("link", { name: "ქართული" }).click();
   await expect(guestPage).toHaveURL(/lang=ka/);
@@ -129,3 +129,67 @@ test("public calendar: correct token renders it with no login, wrong/missing tok
 
   await guestContext.close();
 });
+
+async function generatePublicLink(page: import("@playwright/test").Page): Promise<string> {
+  await login(page);
+  const genRes = await page.request.patch("/api/config", { data: { rotatePublicCalendarToken: true } });
+  return (await genRes.json()).config.publicCalendarToken;
+}
+
+// The reported bug: on a real phone the 7-column week grid was so cramped that
+// the date number overlapped the day-status text and the per-room rows were
+// illegible. Below `sm` the page now renders a single-column day list instead
+// (see MobileDayRow in the page component) — verify that directly, at the
+// widths involved (375/390/414 cover iPhone SE/12-14/Pro Max and most Android
+// phones), including that the date label and the status badge do not overlap.
+for (const width of [375, 390, 414]) {
+  test(`mobile layout at ${width}px: single-column day list, no 7-column grid, no overlapping text`, async ({ browser }) => {
+    const setupContext = await browser.newContext();
+    const setupPage = await setupContext.newPage();
+    const token = await generatePublicLink(setupPage);
+
+    // seed one occupied day so a channel badge is on screen to check too
+    const roomsRes = await setupPage.request.get("/api/rooms");
+    const room1 = (await roomsRes.json()).rooms.find((r: { name: string }) => r.name === "Room 1");
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + 4);
+    const d2 = new Date(d);
+    d2.setUTCDate(d2.getUTCDate() + 1);
+    await setupPage.request.post(`/api/rooms/${room1.id}/block`, { data: { startDate: iso(d), endDate: iso(d2), reason: "mobile layout check" } });
+    await setupContext.close();
+
+    const context = await browser.newContext({ viewport: { width, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(`/public-calendar/${token}`);
+
+    // the week grid is not shown at all — no 7-up layout to be cramped
+    await expect(page.getByTestId("desktop-grid")).toBeHidden();
+    // the single-column list is what actually renders
+    const list = page.getByTestId("mobile-day-list");
+    await expect(list).toBeVisible();
+    const rows = list.getByTestId("mobile-day-row");
+    expect(await rows.count()).toBeGreaterThan(25); // one full month, one row each
+
+    // each row spans (close to) the full viewport width — a real single column, not a squeezed grid cell
+    const firstRowBox = await rows.first().boundingBox();
+    expect(firstRowBox).not.toBeNull();
+    expect(firstRowBox!.width).toBeGreaterThan(width - 40);
+
+    // the date label and the day-status badge sit side by side, not on top of each other
+    const label = rows.first().getByTestId("mobile-day-label");
+    const status = rows.first().getByTestId("mobile-day-status");
+    const [labelBox, statusBox] = await Promise.all([label.boundingBox(), status.boundingBox()]);
+    expect(labelBox).not.toBeNull();
+    expect(statusBox).not.toBeNull();
+    // no horizontal overlap: the badge starts at or after the label's right edge
+    expect(statusBox!.x).toBeGreaterThanOrEqual(labelBox!.x + labelBox!.width - 1);
+    // no vertical overlap either (would indicate wrapped, stacked-on-top text)
+    expect(Math.abs(labelBox!.y - statusBox!.y)).toBeLessThan(Math.max(labelBox!.height, statusBox!.height));
+
+    // the occupied room's channel badge is legible on its own line/chip, not squeezed into a 9px dense row
+    // (scoped to the mobile list: the desktop grid renders the same badge text, just CSS-hidden at this width)
+    await expect(list.getByText("Manual").first()).toBeVisible();
+
+    await context.close();
+  });
+}

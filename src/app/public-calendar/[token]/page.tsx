@@ -1,11 +1,12 @@
+import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { DateTime } from "luxon";
 import { prisma } from "@/lib/prisma";
-import { buildInventory, type InventoryDay } from "@/domain/inventory";
+import { buildInventory, type InventoryDay, type RoomOccupancy } from "@/domain/inventory";
 import { shiftIso, todayIso } from "@/lib/dates";
 import { Surface, StatusBadge, ChannelBadge } from "@/components/ds";
-import { parseLang, t } from "@/lib/publicCalendarI18n";
+import { parseLang, t, type Dict } from "@/lib/publicCalendarI18n";
 
 export const dynamic = "force-dynamic";
 
@@ -63,11 +64,16 @@ export default async function PublicCalendarPage({ params, searchParams }: PageP
   const anchor = firstOfMonth.isValid ? firstOfMonth : DateTime.fromISO(`${todayInTz.slice(0, 7)}-01`, { zone: "utc" });
   const safeMonthParam = anchor.toFormat("yyyy-LL");
 
-  // Monday-first 6-week grid, same shape as the internal Calendar's month view.
+  // Monday-first 6-week grid for the desktop/tablet view, same shape as the
+  // internal Calendar's month view.
   const gridStart = anchor.minus({ days: anchor.weekday - 1 });
   const gridDays = Array.from({ length: 42 }, (_, i) => gridStart.plus({ days: i }));
   const gridStartIso = iso(gridStart);
   const gridEndIso = shiftIso(gridStartIso, 42);
+
+  // The mobile view is a plain single-column list of just this month's real
+  // days (no leading/trailing filler — a scrollable list has no use for them).
+  const monthDays = Array.from({ length: anchor.daysInMonth ?? 30 }, (_, i) => anchor.plus({ days: i }));
 
   const inventory = await buildInventory(prisma, { from: gridStartIso, to: gridEndIso });
   const byDate = new Map(inventory.days.map((d) => [d.date, d]));
@@ -134,35 +140,67 @@ export default async function PublicCalendarPage({ params, searchParams }: PageP
         </div>
 
         <Surface className="overflow-hidden">
-          <div className="grid grid-cols-7 border-b border-border bg-surface-sunken/60 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">
-            {dict.weekdays.map((d) => (
-              <div key={d} className="px-1.5 py-2 text-center">
-                {d}
-              </div>
-            ))}
+          {/* Desktop / tablet: the 7-column week grid. A day cell is too narrow for
+              this content below ~640px (Tailwind `sm`) — phones get the list below instead. */}
+          <div className="hidden sm:block" data-testid="desktop-grid">
+            <div className="grid grid-cols-7 border-b border-border bg-surface-sunken/60 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+              {dict.weekdays.map((d) => (
+                <div key={d} className="px-1.5 py-2 text-center">
+                  {d}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7">
+              {gridDays.map((day) => {
+                const dISO = iso(day);
+                const inMonth = day.month === anchor.month;
+                const inv = byDate.get(dISO);
+                return (
+                  <DayCell
+                    key={dISO}
+                    day={day}
+                    inMonth={inMonth}
+                    inv={inv}
+                    soldOutLabel={dict.soldOut}
+                    availableLabel={dict.nAvailable}
+                  />
+                );
+              })}
+            </div>
           </div>
-          <div className="grid grid-cols-7">
-            {gridDays.map((day) => {
-              const dISO = iso(day);
-              const inMonth = day.month === anchor.month;
-              const inv = byDate.get(dISO);
-              return (
-                <DayCell
-                  key={dISO}
-                  day={day}
-                  inMonth={inMonth}
-                  inv={inv}
-                  soldOutLabel={dict.soldOut}
-                  availableLabel={dict.nAvailable}
-                />
-              );
-            })}
+
+          {/* Mobile: one full-width row per day, scrollable — no 7-up grid to overlap. */}
+          <div className="divide-y divide-border sm:hidden" data-testid="mobile-day-list">
+            {monthDays.map((day) => (
+              <MobileDayRow key={iso(day)} day={day} inv={byDate.get(iso(day))} dict={dict} />
+            ))}
           </div>
         </Surface>
 
         <p className="mt-6 text-xs text-ink-subtle">{dict.updatedAt(generatedAt)}</p>
       </main>
     </div>
+  );
+}
+
+/**
+ * A day cell in the 7-column desktop grid is only ~100px wide (max-w-3xl / 7),
+ * shared between the date number and this badge — not enough room for
+ * StatusBadge's icon + 11px text, which was wrapping the Georgian label
+ * ("5 თავისუფალი") onto a second line inside the pill. This is a smaller,
+ * icon-free, non-wrapping variant used ONLY here; MobileDayRow (full-width
+ * rows, plenty of room) keeps the regular StatusBadge.
+ */
+function CompactDayBadge({ soldOut, children }: { soldOut: boolean; children: ReactNode }) {
+  return (
+    <span
+      className={cn(
+        "whitespace-nowrap rounded-full border px-1 py-0.5 text-[9px] font-semibold leading-none",
+        soldOut ? "border-danger/35 bg-danger/12 text-danger" : "border-sage/45 bg-sage/22 text-pine",
+      )}
+    >
+      {children}
+    </span>
   );
 }
 
@@ -180,14 +218,10 @@ function DayCell({
   availableLabel: (n: number) => string;
 }) {
   return (
-    <div className={cn("min-h-[104px] border-b border-r border-border p-1.5 last:border-r-0", !inMonth && "bg-surface-sunken/40")}>
-      <div className="mb-1 flex items-center justify-between px-0.5">
+    <div className={cn("min-h-[104px] border-b border-r border-border p-1 last:border-r-0", !inMonth && "bg-surface-sunken/40")}>
+      <div className="mb-1 flex items-center justify-between gap-1 px-0.5">
         <span className={cn("text-xs tabular-nums", inMonth ? "text-ink" : "text-ink-subtle")}>{day.day}</span>
-        {inv ? (
-          <StatusBadge tone={inv.soldOut ? "critical" : "healthy"} size="sm">
-            {inv.soldOut ? soldOutLabel : availableLabel(inv.availableCount)}
-          </StatusBadge>
-        ) : null}
+        {inv ? <CompactDayBadge soldOut={inv.soldOut}>{inv.soldOut ? soldOutLabel : availableLabel(inv.availableCount)}</CompactDayBadge> : null}
       </div>
       <div className="space-y-0.5">
         {(inv?.rooms ?? []).map((room) => {
@@ -208,5 +242,52 @@ function DayCell({
         })}
       </div>
     </div>
+  );
+}
+
+/**
+ * Mobile layout (< sm): one full-width row per day instead of a 7-column
+ * grid — a day cell 1/7th of a 375–414px screen has no room for a date
+ * number, a status badge, and five room rows without everything overlapping.
+ * Each room gets its own wrapped chip, which is plenty of space for a room
+ * name plus a full ChannelBadge.
+ */
+function MobileDayRow({ day, inv, dict }: { day: DateTime; inv: InventoryDay | undefined; dict: Dict }) {
+  return (
+    <div className="p-3" data-testid="mobile-day-row">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-display text-[15px] font-medium text-ink" data-testid="mobile-day-label">
+          {dict.weekdays[day.weekday - 1]}, {day.day} {dict.months[day.month - 1]}
+        </span>
+        {inv ? (
+          <StatusBadge tone={inv.soldOut ? "critical" : "healthy"} size="sm">
+            <span data-testid="mobile-day-status">{inv.soldOut ? dict.soldOut : dict.nAvailable(inv.availableCount)}</span>
+          </StatusBadge>
+        ) : null}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {(inv?.rooms ?? []).map((room) => (
+          <RoomChip key={room.roomId} room={room} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RoomChip({ room }: { room: RoomOccupancy }) {
+  const available = !room.occupiedBy || !room.occupiedBy.countsAsUnavailable;
+  const source = room.occupiedBy?.source ?? null;
+  const label = room.roomName.split(" — ")[0];
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card py-1 pl-2.5 pr-1.5 text-xs text-ink-muted">
+      {label}
+      {available ? (
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sage" />
+      ) : source ? (
+        <ChannelBadge channel={source} size="sm" />
+      ) : (
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink-subtle" />
+      )}
+    </span>
   );
 }
