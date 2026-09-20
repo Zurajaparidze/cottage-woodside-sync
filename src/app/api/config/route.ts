@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -31,6 +32,10 @@ const schema = z.object({
   poolAutoReallocateProvisional: z.boolean().optional(),
   truncatedFeedDropPct: z.number().int().min(10).max(95).optional(),
   outboundSyncEnabled: z.boolean().optional(),
+  // "Generate" and "Rotate" are the same action: true always overwrites the
+  // current value with a fresh token, which immediately invalidates the old
+  // shared link (there is no separate enable/disable flag).
+  rotatePublicCalendarToken: z.boolean().optional(),
 });
 
 export async function PATCH(req: NextRequest) {
@@ -48,8 +53,12 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "unknown IANA timezone" }, { status: 400 });
   }
 
+  const { rotatePublicCalendarToken, ...rest } = body;
+  const data: typeof rest & { publicCalendarToken?: string } = { ...rest };
+  if (rotatePublicCalendarToken) data.publicCalendarToken = randomBytes(32).toString("base64url");
+
   const cur = await singleton();
-  const config = await prisma.propertyConfig.update({ where: { id: cur.id }, data: body });
+  const config = await prisma.propertyConfig.update({ where: { id: cur.id }, data });
   return NextResponse.json({ config });
 }
 

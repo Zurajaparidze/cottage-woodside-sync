@@ -472,6 +472,12 @@ model PropertyConfig {
   /// (fully-available) calendar regardless of canonical state; inbound sync and
   /// all internal computation keep running. Defaults to paused.
   outboundSyncEnabled           Boolean  @default(false)
+  /// Token for the public, read-only, no-login "/public-calendar/:token" page —
+  /// deliberately separate from each listing's outboundToken (that one is for
+  /// machine iCal import; this one is for a human clicking a shared link).
+  /// Null until an admin generates one from Settings; rotating overwrites it,
+  /// which immediately invalidates the old link.
+  publicCalendarToken           String?  @unique
   createdAt                     DateTime @default(now())
   updatedAt                     DateTime @updatedAt
 }

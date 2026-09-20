@@ -1171,7 +1171,70 @@ function PropertySection({ config, onChanged }: { config: Record<string, unknown
           Save
         </button>
       </Surface>
+
+      <PublicCalendarLinkPanel config={config} onChanged={onChanged} />
     </div>
+  );
+}
+
+/**
+ * A separate, human-facing link — not the /ical/* machine feed tokens each
+ * listing has. No login is required to view it; it shows availability only
+ * (see src/app/public-calendar/[token]/page.tsx). Rotating overwrites the
+ * token, which immediately invalidates any previously shared link.
+ */
+function PublicCalendarLinkPanel({ config, onChanged }: { config: Record<string, unknown>; onChanged: () => void }) {
+  const token = typeof config.publicCalendarToken === "string" ? config.publicCalendarToken : null;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const url = token ? `${origin}/public-calendar/${token}` : "";
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  async function rotate() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await apiFetch("/api/config", { method: "PATCH", body: JSON.stringify({ rotatePublicCalendarToken: true }) });
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not generate the link — nothing changed. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Surface className="space-y-3 p-5">
+      <Label hint="Shareable — no login required. Shows room availability only, never guest names, booking source, or any other internal detail. Rotating invalidates the old link immediately.">
+        Public calendar link
+      </Label>
+      {token ? (
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input className={cn(field, "font-mono text-xs")} value={url} readOnly />
+          <button
+            className={btnGhost}
+            onClick={() => {
+              navigator.clipboard?.writeText(url);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? <Check className="h-3.5 w-3.5 text-sage" strokeWidth={2.5} /> : <Copy className="h-3.5 w-3.5" strokeWidth={2.5} />}
+            {copied ? "Copied" : "Copy"}
+          </button>
+          <button className={btnDanger} disabled={busy} onClick={rotate}>
+            <RotateCw className="h-3.5 w-3.5" strokeWidth={2.5} />
+            Rotate link
+          </button>
+        </div>
+      ) : (
+        <button className={btnGhost} disabled={busy} onClick={rotate}>
+          Generate link
+        </button>
+      )}
+      {err ? <p className="text-xs text-danger">{err}</p> : null}
+    </Surface>
   );
 }
 
